@@ -54,15 +54,16 @@ describe('Opportunities service', () => {
   beforeEach(() => {
     configuredKey = undefined;
     prisma = { opportunity: { count: jest.fn().mockResolvedValue(2616), findMany: jest.fn().mockImplementation(async args => args.select.id ? [] : [{ status: 'Pending', propertyName: 'Test property', categories: ['Filter'], contractor: 'Blue Life', assignedTechnician: 'Jose' }]), groupBy: jest.fn().mockResolvedValue([{ status: 'Pending', _count: { _all: 638 } }, { status: 'Converted', _count: { _all: 1840 } }, { status: 'Accepted', _count: { _all: 79 } }, { status: null, _count: { _all: 2 } }]), findFirst: jest.fn(), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockImplementation(async args => args.create), create: jest.fn(), update: jest.fn(), createMany: jest.fn() }, property: { findMany: jest.fn().mockResolvedValue([{ id: 'property-id', name: 'Test property' }]) } };
+    prisma.opportunityCategory = { findMany: jest.fn().mockResolvedValue([{ name: 'Plumbing' }]) };
     prisma.$transaction = jest.fn(async callback => callback(prisma));
     service = new OpportunitiesService(prisma, { get: () => configuredKey } as unknown as ConfigService);
   });
   it('paginates the table while aggregating the full filtered dataset and retaining all facet values', async () => {
     const result = await service.list(Object.assign(new OpportunityQueryDto(), { page: 2, limit: 25, status: 'Pending', category: 'Filter', search: '7108', from: '2026-01-01', to: '2026-11-13' }));
     expect(result.total).toBe(2616); expect(result.page).toBe(2); expect(result.stats.pending).toBe(638); expect(result.stats.converted).toBe(1840);
-    expect(prisma.opportunity.findMany.mock.calls[0][0]).toMatchObject({ skip: 25, take: 25, where: { status: 'Pending', categories: { has: 'Filter' }, creationDate: { gte: new Date('2026-01-01Z'), lte: new Date('2026-11-13Z') } } });
+    expect(prisma.opportunity.findMany.mock.calls[0][0]).toMatchObject({ skip: 25, take: 25, where: { status: 'Pending', AND: [{ OR: [{ categories: { has: 'Filter' } }, { subcategories: { some: { category: { name: 'Filter' } } } }] }], creationDate: { gte: new Date('2026-01-01Z'), lte: new Date('2026-11-13Z') } } });
     expect(prisma.opportunity.groupBy.mock.calls[0][0].where.status).toBeUndefined(); expect(prisma.opportunity.groupBy.mock.calls[0][0].take).toBeUndefined();
-    expect(result.facets.categories).toEqual(['Filter']);
+    expect(result.facets.categories).toEqual(['Filter', 'Plumbing']);
     expect(prisma.opportunity.findMany.mock.calls[0][0].select.sourceMetadata).toBeUndefined();
   });
   it('clamps the final page and rejects reversed date ranges before querying', async () => {
@@ -84,9 +85,10 @@ describe('Opportunities service', () => {
     await service.remove('id'); expect(prisma.opportunity.update.mock.calls[1][0].data.deletedAt).toBeInstanceOf(Date);
   });
   it('exports all matching rows and all 22 columns without a page limit', async () => {
-    prisma.opportunity.findMany.mockResolvedValue([{ ...normalizeOpportunity(Object.fromEntries(opportunityFields.map((field, index) => [field, sourceRow[index]]))), id: 'id' }]);
+    prisma.opportunity.findMany.mockResolvedValue([{ ...normalizeOpportunity(Object.fromEntries(opportunityFields.map((field, index) => [field, sourceRow[index]]))), id: 'id', subcategories: [{ category: { name: 'Additional category' } }] }]);
     const result = await service.exportCsv(Object.assign(new OpportunityQueryDto(), { page: 88, limit: 25 }));
     expect(result).toContain('"Created / received date"'); expect(result).toContain('"1250.50"'); expect(result).toContain('"2026-11-13"');
+    expect(result).toContain('Additional category');
     expect(prisma.opportunity.findMany.mock.calls[0][0].take).toBeUndefined(); expect(prisma.opportunity.findMany.mock.calls[0][0].skip).toBeUndefined();
   });
   it('fails closed without an intake key and rejects wrong keys or a different mailbox', async () => {

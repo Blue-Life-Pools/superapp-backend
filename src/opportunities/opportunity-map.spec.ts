@@ -35,7 +35,11 @@ describe('Approved opportunities map', () => {
     expect(result.summary.opportunities).toBe(79);
     const args = db.opportunity.findMany.mock.calls[0][0];
     expect(args.skip).toBeUndefined(); expect(args.take).toBeUndefined();
-    expect(args.where.AND[0]).toMatchObject({ propertyName: 'EXAMPLE APARTMENTS', categories: { has: 'Motor' }, creationDate: { gte: new Date('2026-01-01') } });
+    expect(args.where.AND[0].creationDate).toEqual({ gte: new Date('2026-01-01') });
+    expect(args.where.AND[0].AND).toMatchObject([
+      { OR: expect.arrayContaining([{ propertyName: { equals: 'EXAMPLE APARTMENTS', mode: 'insensitive' } }]) },
+      { OR: [{ categories: { has: 'Motor' } }, { subcategories: { some: { category: { name: 'Motor' } } } }] },
+    ]);
     expect(args.where.AND[1].OR).toHaveLength(2);
     expect(args.select.sourceMetadata).toBeUndefined();
     expect(args.select.property.select).toMatchObject({ latitude: true, longitude: true });

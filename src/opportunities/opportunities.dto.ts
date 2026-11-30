@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsISO8601, IsNotEmpty, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsISO8601, IsNotEmpty, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { OmitType, PartialType } from '@nestjs/mapped-types';
 
 export class OpportunityInputDto {
@@ -9,6 +9,8 @@ export class OpportunityInputDto {
   @IsOptional() @IsString() @MaxLength(40) estimateAmount?: string | null;
   @IsOptional() @IsString() @MaxLength(80) status?: string | null;
   @IsOptional() @IsArray() @IsString({ each: true }) @MaxLength(200, { each: true }) categories?: string[];
+  @ValidateIf((_body, value) => value !== undefined)
+  @IsArray() @ArrayMaxSize(100) @ArrayUnique() @IsUUID('4', { each: true }) subcategoryIds?: string[];
   @IsOptional() @IsString() @MaxLength(300) contractor?: string | null;
   @IsOptional() @IsString() @MaxLength(30000) name?: string | null;
   @IsOptional() @IsString() creationDate?: string | null;
@@ -42,7 +44,10 @@ export class OpportunityMailSettingsDto {
 export class LinkOpportunityEmailDto {
   @IsString() @IsNotEmpty() @MaxLength(100) opportunityId!: string;
 }
-export class AutomationOpportunityDto extends OpportunityInputDto {
+export class OpportunityCategoryNameDto {
+  @IsString() @Matches(/\S/) @MaxLength(120) name!: string;
+}
+export class AutomationOpportunityDto extends OmitType(OpportunityInputDto, ['subcategoryIds'] as const) {
   @IsString() @IsNotEmpty() @MaxLength(1000) externalId!: string;
   @IsEmail() mailbox!: string;
   @IsISO8601({ strict: true }) receivedAt!: string;

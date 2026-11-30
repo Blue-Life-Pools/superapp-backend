@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { MicrosoftGraphService } from '../microsoft-graph/microsoft-graph.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { buildPropertyMatches, normalizeOpportunity, propertyKey } from './opportunity-data';
+import { opportunitySubcategoryLinks } from './opportunity-taxonomy';
 import { emailIdentity, estimateSender, opportunityMailbox, parseEstimateEmail, type EmailOpportunityFields, type EstimateMessage } from './opportunity-email';
 import { readEstimatePdf } from './opportunity-estimate-pdf';
 import { OpportunityInputDto } from './opportunities.dto';
@@ -85,7 +86,8 @@ export class OpportunitiesMailService {
       const claim = await tx.opportunityEmailReceipt.updateMany({ where: { id, status: 'NEEDS_REVIEW' }, data: { status: 'PROCESSING' } });
       if (!claim.count) throw new NotFoundException('This email no longer needs review.');
       const message = { id: receipt.messageId, receivedDateTime: receipt.receivedAt.toISOString() };
-      const created = await tx.opportunity.create({ data: { ...fields, propertyName: fields.propertyName as string, propertyId: buildPropertyMatches(properties)([fields.propertyName as string]), source: 'MICROSOFT_365', sourceRecordId: emailIdentity(message), sourceMailbox: opportunityMailbox, receivedAt: receipt.receivedAt, sourceMetadata: { subject: receipt.subject, reviewed: true } } as Prisma.OpportunityUncheckedCreateInput });
+      const subcategories = input.subcategoryIds ? { connect: await opportunitySubcategoryLinks(tx, input.subcategoryIds) } : undefined;
+      const created = await tx.opportunity.create({ data: { ...fields, subcategories, propertyName: fields.propertyName as string, propertyId: buildPropertyMatches(properties)([fields.propertyName as string]), source: 'MICROSOFT_365', sourceRecordId: emailIdentity(message), sourceMailbox: opportunityMailbox, receivedAt: receipt.receivedAt, sourceMetadata: { subject: receipt.subject, reviewed: true } } as Prisma.OpportunityUncheckedCreateInput });
       await tx.opportunityEmailReceipt.update({ where: { id }, data: { status: 'IMPORTED', reason: null, opportunityId: created.id } });
       return { id: created.id };
     });

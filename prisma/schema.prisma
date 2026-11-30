@@ -76,6 +76,7 @@ model Opportunity {
   estimateAmount       Decimal?  @db.Decimal(14, 2)
   status               String?
   categories           String[]  @default([])
+  subcategories        OpportunitySubcategory[]
   contractor           String?
   name                 String?
   creationDate         DateTime? @db.Date
@@ -107,6 +108,24 @@ model Opportunity {
   @@index([status])
   @@index([propertyId])
   @@index([estimateNumber])
+}
+
+model OpportunityCategory {
+  id            String                   @id @default(uuid())
+  name          String
+  nameKey       String                   @unique
+  subcategories OpportunitySubcategory[]
+}
+
+model OpportunitySubcategory {
+  id            String              @id @default(uuid())
+  name          String
+  nameKey       String
+  categoryId    String
+  category      OpportunityCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  opportunities Opportunity[]
+
+  @@unique([categoryId, nameKey])
 }
 
 model OpportunityMailConnection {

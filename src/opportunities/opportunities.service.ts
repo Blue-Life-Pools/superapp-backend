@@ -4,10 +4,11 @@ import { Prisma } from '@prisma/client';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AutomationOpportunityDto, OpportunityInputDto, OpportunityQueryDto, RecordOpportunityInvoiceDto, UpdateOpportunityDto } from './opportunities.dto';
-import { buildPropertyMatches, dateValue, normalizeOpportunity, opportunityFields, parseOpportunityCsv } from './opportunity-data';
+import { buildPropertyMatches, dateValue, normalizeOpportunity, opportunityFields, parseOpportunityCsv, propertyKey } from './opportunity-data';
 import { approvedOpportunityStatuses, buildApprovedOpportunityMap } from './opportunity-map';
+import { opportunitySubcategoryLinks, opportunitySubcategorySelect } from './opportunity-taxonomy';
 
-const select = { id: true, propertyId: true, propertyName: true, linkedPropertyName: true, estimateNumber: true, estimateAmount: true, status: true, categories: true, contractor: true, name: true, creationDate: true, requestedBy: true, approvalDate: true, approvedBy: true, estimatedRepairDate: true, inSkimmer: true, assignedTechnician: true, actualRepairDate: true, invoiceNumber: true, invoiceAmount: true, invoiceDate: true, approvalTime: true, repairTime: true, invoiceTime: true, source: true, sourceMailbox: true, receivedAt: true, updatedAt: true } satisfies Prisma.OpportunitySelect;
+const select = { id: true, propertyId: true, propertyName: true, linkedPropertyName: true, estimateNumber: true, estimateAmount: true, status: true, categories: true, subcategories: { select: opportunitySubcategorySelect, orderBy: [{ category: { nameKey: 'asc' } }, { nameKey: 'asc' }] }, contractor: true, name: true, creationDate: true, requestedBy: true, approvalDate: true, approvedBy: true, estimatedRepairDate: true, inSkimmer: true, assignedTechnician: true, actualRepairDate: true, invoiceNumber: true, invoiceAmount: true, invoiceDate: true, approvalTime: true, repairTime: true, invoiceTime: true, source: true, sourceMailbox: true, receivedAt: true, updatedAt: true } satisfies Prisma.OpportunitySelect;
 const missing = '__NOT_RECORDED__';
 const readyForInvoice = {
   deletedAt: null,
@@ -31,7 +32,11 @@ export class OpportunitiesService {
       const name = { equals: query.property.trim(), mode: 'insensitive' as const };
       where.AND = [{ OR: [{ propertyName: name }, { linkedPropertyName: name }, { property: { is: { name } } }] }];
     }
-    if (query.category) where.categories = { has: query.category };
+    if (query.category) {
+      where.AND = [...(Array.isArray(where.AND) ? where.AND : []), {
+        OR: [{ categories: { has: query.category } }, { subcategories: { some: { category: { name: query.category } } } }],
+      }];
+    }
     if (query.contractor) where.contractor = filterText(query.contractor);
     if (query.technician) where.assignedTechnician = filterText(query.technician);
     try {
@@ -51,14 +56,43 @@ export class OpportunitiesService {
     const where = this.where(query), baseWhere = this.where(query, false), limit = query.limit || 25;
     const total = await this.prisma.opportunity.count({ where });
     const page = Math.min(query.page || 1, Math.max(1, Math.ceil(total / limit)));
-    const [items, counts, options] = await Promise.all([
+    const [items, counts, options, catalogCategories] = await Promise.all([
       this.prisma.opportunity.findMany({ where, select, orderBy: this.order(query), skip: (page - 1) * limit, take: limit }),
       this.prisma.opportunity.groupBy({ by: ['status'], where: baseWhere, _count: { _all: true } }),
       this.prisma.opportunity.findMany({ where: { deletedAt: null }, select: { status: true, propertyName: true, categories: true, contractor: true, assignedTechnician: true } }),
+      this.prisma.opportunityCategory.findMany({ where: { subcategories: { some: { opportunities: { some: { deletedAt: null } } } } }, select: { name: true } }),
     ]);
     const values = (field: 'status' | 'propertyName' | 'contractor' | 'assignedTechnician') => [...new Set(options.map((row) => row[field]).filter((value): value is string => value !== null))].sort((a, b) => a.localeCompare(b));
     const count = (status: string) => counts.filter((row) => row.status?.toLowerCase() === status).reduce((sum, row) => sum + row._count._all, 0);
-    return { items, total, page, limit, stats: { all: counts.reduce((sum, row) => sum + row._count._all, 0), pending: count('pending'), accepted: count('accepted'), converted: count('converted') }, facets: { statuses: values('status'), properties: values('propertyName'), categories: [...new Set(options.flatMap((row) => row.categories))].sort(), contractors: values('contractor'), technicians: values('assignedTechnician'), hasUnspecifiedStatus: options.some((row) => row.status === null) } };
+    const categories = [...new Set([...options.flatMap(row => row.categories), ...catalogCategories.map(category => category.name)])].sort();
+    return { items, total, page, limit, stats: { all: counts.reduce((sum, row) => sum + row._count._all, 0), pending: count('pending'), accepted: count('accepted'), converted: count('converted') }, facets: { statuses: values('status'), properties: values('propertyName'), categories, contractors: values('contractor'), technicians: values('assignedTechnician'), hasUnspecifiedStatus: options.some((row) => row.status === null) } };
+  }
+  categoryCatalog() {
+    return this.prisma.opportunityCategory.findMany({
+      select: { id: true, name: true, subcategories: { select: { id: true, name: true }, orderBy: { nameKey: 'asc' } } },
+      orderBy: { nameKey: 'asc' },
+    });
+  }
+  async addCategory(name: string) {
+    const nameKey = propertyKey(name);
+    if (!nameKey) throw new BadRequestException('Enter a category name.');
+    try {
+      return await this.prisma.opportunityCategory.create({ data: { name: name.trim(), nameKey }, select: { id: true, name: true } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException('A category with this name already exists.');
+      throw error;
+    }
+  }
+  async addSubcategory(categoryId: string, name: string) {
+    const nameKey = propertyKey(name);
+    if (!nameKey) throw new BadRequestException('Enter a subcategory name.');
+    try {
+      return await this.prisma.opportunitySubcategory.create({ data: { name: name.trim(), nameKey, category: { connect: { id: categoryId } } }, select: opportunitySubcategorySelect });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException('This category already has a subcategory with that name.');
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') throw new NotFoundException('Category not found.');
+      throw error;
+    }
   }
   async detail(id: string) {
     const item = await this.prisma.opportunity.findFirst({ where: { id, deletedAt: null }, select });
@@ -95,11 +129,13 @@ export class OpportunitiesService {
   }
   async create(input: OpportunityInputDto) {
     const data = this.normalize(input);
-    return this.prisma.opportunity.create({ data: { ...data, propertyId: await this.matchProperty(data) } as Prisma.OpportunityUncheckedCreateInput, select });
+    const subcategories = input.subcategoryIds ? { connect: await opportunitySubcategoryLinks(this.prisma, input.subcategoryIds) } : undefined;
+    return this.prisma.opportunity.create({ data: { ...data, propertyId: await this.matchProperty(data), subcategories } as Prisma.OpportunityUncheckedCreateInput, select });
   }
   async update(id: string, input: UpdateOpportunityDto) {
     const previous = await this.detail(id), data = this.normalize(input);
     if ('propertyName' in data || 'linkedPropertyName' in data) data.propertyId = await this.matchProperty({ ...previous, ...data });
+    if (input.subcategoryIds) data.subcategories = { set: await opportunitySubcategoryLinks(this.prisma, input.subcategoryIds) };
     return this.prisma.opportunity.update({ where: { id }, data: data as Prisma.OpportunityUncheckedUpdateInput, select });
   }
   async remove(id: string) { await this.detail(id); return this.prisma.opportunity.update({ where: { id }, data: { deletedAt: new Date() }, select: { id: true } }); }
@@ -118,7 +154,7 @@ export class OpportunitiesService {
   async exportCsv(query: OpportunityQueryDto) {
     const items = await this.prisma.opportunity.findMany({ where: this.where(query), select, orderBy: this.order(query) });
     const csvCell = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
-    const rows = items.map((item) => opportunityFields.map((field) => { const value = item[field]; return value instanceof Date ? value.toISOString().slice(0, 10) : Array.isArray(value) ? value.join(',') : typeof value === 'boolean' ? value ? 'True' : 'False' : value; }));
+    const rows = items.map((item) => opportunityFields.map((field) => { const value = field === 'categories' ? [...new Set([...item.categories, ...item.subcategories.map(entry => entry.category.name)])] : item[field]; return value instanceof Date ? value.toISOString().slice(0, 10) : Array.isArray(value) ? value.join(',') : typeof value === 'boolean' ? value ? 'True' : 'False' : value; }));
     return '\uFEFF' + [csvLabels, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
   }
   async integrationStatus() {
