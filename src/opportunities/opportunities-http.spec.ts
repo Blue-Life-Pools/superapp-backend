@@ -16,14 +16,16 @@ describe('Opportunities HTTP scope and intake', () => {
   beforeAll(async () => {
     prisma = { opportunity: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]), groupBy: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue({ id: 'existing', propertyName: 'Property' }), findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 'new' }), update: jest.fn().mockResolvedValue({ id: 'existing' }), upsert: jest.fn().mockResolvedValue({ id: 'intake' }) }, property: { findMany: jest.fn().mockResolvedValue([]) } };
     prisma.opportunity.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    prisma.opportunity.createMany = jest.fn().mockResolvedValue({ count: 1 });
+    prisma.$transaction = jest.fn(async callback => callback(prisma));
     prisma.opportunityCategory = { findMany: jest.fn().mockResolvedValue([]), create: jest.fn() };
     prisma.opportunityContractor = { findMany: jest.fn().mockResolvedValue([{ name: 'Humberto/ Motors' }]), upsert: jest.fn().mockResolvedValue({ name: 'Humberto/ Motors' }) };
     prisma.opportunitySubcategory = { count: jest.fn(), create: jest.fn() };
-    const module = await Test.createTestingModule({ controllers: [OpportunitiesController], providers: [OpportunitiesService, { provide: OpportunitiesMailEventsService, useValue: { setEnabled: async () => ({ enabled: true }) } }, { provide: OpportunitiesMailService, useValue: { status: async () => ({ provider: 'Microsoft 365', configured: true }), sync: async () => ({ created: 0 }), reviewMessages: async () => [], resolveReview: async () => ({ id: 'reviewed' }) } }, { provide: PrismaService, useValue: prisma }, { provide: ConfigService, useValue: { get: () => 'test-intake-key' } }, { provide: AuthService, useValue: { session: async (header?: string) => { const role = header?.replace('Bearer ', ''); if (!role) throw new UnauthorizedException(); return { role }; } } }, { provide: APP_GUARD, useClass: AuthGuard }] }).compile();
+    const module = await Test.createTestingModule({ controllers: [OpportunitiesController], providers: [OpportunitiesService, { provide: OpportunitiesMailEventsService, useValue: { setEnabled: async () => ({ enabled: true }) } }, { provide: OpportunitiesMailService, useValue: { status: async () => ({ provider: 'Microsoft 365', configured: true }), sync: async () => ({ created: 0 }), reviewMessages: async () => [], linkReview: async () => ({ id: 'linked' }), resolveReview: async () => ({ id: 'reviewed' }) } }, { provide: PrismaService, useValue: prisma }, { provide: ConfigService, useValue: { get: () => 'test-intake-key' } }, { provide: AuthService, useValue: { session: async (header?: string) => { const role = header?.replace('Bearer ', ''); if (!role) throw new UnauthorizedException(); return { role }; } } }, { provide: APP_GUARD, useClass: AuthGuard }] }).compile();
     app = module.createNestApplication(); app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true })); await app.init();
   });
   afterAll(async () => app.close());
-  it('lets Chemicals register an invoice and gives Reports read-only access to the queue', async () => {
+  it('lets Chemicals, Commercial and Reports register an invoice from the queue', async () => {
     const http = request(app.getHttpServer());
     const path = '/opportunities/existing/invoice';
     const invoice = { invoiceNumber: 'INV-001', invoiceAmount: '150.25', invoiceDate: '2026-11-20' };
@@ -32,7 +34,7 @@ describe('Opportunities HTTP scope and intake', () => {
     await http.get('/opportunities/pending-invoices').set('Authorization', 'Bearer REPORTS').expect(200);
     await http.get('/opportunities/pending-invoices').set('Authorization', 'Bearer CHEMICALS').expect(200);
     expect(prisma.opportunity.findMany.mock.calls.at(-1)[0].where).toEqual(ready);
-    await http.patch(path).set('Authorization', 'Bearer REPORTS').send(invoice).expect(403);
+    await http.patch(path).set('Authorization', 'Bearer REPORTS').send(invoice).expect(200, { id: 'existing' });
     await http.patch(path).set('Authorization', 'Bearer COMMERCIAL').send({ ...invoice, invoiceDate: '2026-11-31' }).expect(400);
     await http.patch(path).set('Authorization', 'Bearer COMMERCIAL').send(invoice).expect(200, { id: 'existing' });
     await http.patch('/opportunities/existing/status').set('Authorization', 'Bearer CHEMICALS').send({ status: 'Pending' }).expect(403);
@@ -65,18 +67,18 @@ describe('Opportunities HTTP scope and intake', () => {
     await http.get('/opportunities/approved-map' + query).set('Authorization', 'Bearer REPORTS').expect(200);
     expect(prisma.opportunity.findMany.mock.calls.at(-1)[0].where.AND[0]).toEqual(where);
   });
-  it('shares the category catalog with Reports while reserving catalog creation for Commercial', async () => {
+  it('lets Reports read and manage categories and subcategories', async () => {
     const http = request(app.getHttpServer());
     const category = { id: 'edf8ad70-cbda-4bf1-a348-7324eaba7b78', name: 'Plumbing' };
     const subcategory = { id: '71529ce3-8342-4410-8170-b5b6523b0539', name: 'Valves', category };
     prisma.opportunityCategory.create.mockResolvedValueOnce(category);
     prisma.opportunitySubcategory.create.mockResolvedValueOnce(subcategory);
     await http.get('/opportunities/category-catalog').set('Authorization', 'Bearer REPORTS').expect(200, []);
-    await http.post('/opportunities/category-catalog').set('Authorization', 'Bearer REPORTS').send({ name: 'Plumbing' }).expect(403);
+    await http.post('/opportunities/category-catalog').set('Authorization', 'Bearer QUALITY').send({ name: 'Plumbing' }).expect(403);
     await http.post('/opportunities/category-catalog').set('Authorization', 'Bearer COMMERCIAL').send({ name: ' ' }).expect(400);
-    await http.post('/opportunities/category-catalog').set('Authorization', 'Bearer COMMERCIAL').send({ name: ' Plumbing ' }).expect(201, category);
+    await http.post('/opportunities/category-catalog').set('Authorization', 'Bearer REPORTS').send({ name: ' Plumbing ' }).expect(201, category);
     expect(prisma.opportunityCategory.create.mock.calls.at(-1)[0].data).toEqual({ name: 'Plumbing', nameKey: 'plumbing' });
-    await http.post(`/opportunities/category-catalog/${category.id}/subcategories`).set('Authorization', 'Bearer COMMERCIAL').send({ name: 'Valves' }).expect(201, subcategory);
+    await http.post(`/opportunities/category-catalog/${category.id}/subcategories`).set('Authorization', 'Bearer REPORTS').send({ name: 'Valves' }).expect(201, subcategory);
     expect(prisma.opportunitySubcategory.create.mock.calls.at(-1)[0].data).toEqual({ name: 'Valves', nameKey: 'valves', category: { connect: { id: category.id } } });
   });
   it('lets opportunity editors add a reusable contractor and matches case variants to the same option', async () => {
@@ -126,17 +128,22 @@ describe('Opportunities HTTP scope and intake', () => {
     const reversed = await http.patch('/opportunities/existing/work').set('Authorization', 'Bearer REPORTS').send({ actualRepairDate: '2026-11-27' }).expect(200);
     expect(reversed.body.repairTime).toBeNull();
   });
-  it('lets Reports read details and export without granting edits, imports or mailbox administration', async () => {
+  it('lets Reports create and fully edit records, import CSV, and manage mailbox intake', async () => {
     const http = request(app.getHttpServer());
     const authorization = 'Bearer REPORTS';
     await http.get('/opportunities/existing').set('Authorization', authorization).expect(200);
-    await http.get('/opportunities/export').set('Authorization', authorization).expect(200);
-    await http.post('/opportunities').set('Authorization', authorization).send({ propertyName: 'Property' }).expect(403);
-    await http.patch('/opportunities/existing').set('Authorization', authorization).send({ status: 'Accepted' }).expect(403);
-    await http.delete('/opportunities/existing').set('Authorization', authorization).expect(403);
-    await http.post('/opportunities/import').set('Authorization', authorization).expect(403);
-    await http.get('/opportunities/integration').set('Authorization', authorization).expect(403);
-    await http.post('/opportunities/mail/sync').set('Authorization', authorization).expect(403);
+    const exported = await http.get('/opportunities/export').set('Authorization', authorization).expect(200);
+    await http.post('/opportunities').set('Authorization', authorization).send({ propertyName: 'Property' }).expect(201);
+    await http.patch('/opportunities/existing').set('Authorization', authorization).send({ status: 'Accepted', invoiceNumber: 'INV-001' }).expect(200);
+    expect(prisma.opportunity.update.mock.calls.at(-1)[0].data).toEqual({ status: 'Accepted', invoiceNumber: 'INV-001' });
+    const file = Buffer.from(exported.text + '\r\n' + ['Property', ...Array<string>(21).fill('')].join(','));
+    await http.post('/opportunities/import').set('Authorization', authorization).attach('file', file, 'source.csv').expect(201);
+    await http.get('/opportunities/integration').set('Authorization', authorization).expect(200);
+    await http.patch('/opportunities/mail').set('Authorization', authorization).send({ enabled: true }).expect(200);
+    await http.post('/opportunities/mail/sync').set('Authorization', authorization).expect(201);
+    await http.get('/opportunities/mail/review').set('Authorization', authorization).expect(200);
+    await http.post('/opportunities/mail/review/message/link').set('Authorization', authorization).send({ opportunityId: 'existing' }).expect(201);
+    await http.post('/opportunities/mail/review/message').set('Authorization', authorization).send({ propertyName: 'Property' }).expect(201);
   });
   it('lets Reports update the status without accepting changes to other fields', async () => {
     const http = request(app.getHttpServer());
@@ -164,10 +171,12 @@ describe('Opportunities HTTP scope and intake', () => {
       ...work, actualRepairDate: new Date('2026-11-20T00:00:00Z'),
     });
   });
-  it('restricts deletion to administrators and does not expose source metadata or credentials in ordinary responses', async () => {
+  it('lets Reports and administrators soft-delete opportunities and keeps integration credentials private', async () => {
     await request(app.getHttpServer()).delete('/opportunities/existing').set('Authorization', 'Bearer COMMERCIAL').expect(403);
-    await request(app.getHttpServer()).delete('/opportunities/existing').set('Authorization', 'Bearer SUPER_ADMIN').expect(200);
-    expect(prisma.opportunity.update.mock.calls.at(-1)[0].data.deletedAt).toBeInstanceOf(Date);
+    for (const role of ['REPORTS', 'SUPER_ADMIN', 'OPERATIONS_DIRECTOR']) {
+      await request(app.getHttpServer()).delete('/opportunities/existing').set('Authorization', `Bearer ${role}`).expect(200);
+      expect(prisma.opportunity.update.mock.calls.at(-1)[0].data.deletedAt).toBeInstanceOf(Date);
+    }
     const result = await request(app.getHttpServer()).get('/opportunities/integration').set('Authorization', 'Bearer COMMERCIAL').expect(200);
     expect(JSON.stringify(result.body)).not.toContain('test-intake-key');
   });
