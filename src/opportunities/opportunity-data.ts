@@ -27,9 +27,9 @@ export function dateValue(value: unknown): Date | null {
   return result;
 }
 
-export function approvalTimeInDays(creationDate: Date | null, approvalDate: Date | null) {
-  if (!creationDate || !approvalDate) return null;
-  const days = (approvalDate.getTime() - creationDate.getTime()) / 86_400_000;
+export function elapsedCalendarDays(startDate: Date | null, endDate: Date | null) {
+  if (!startDate || !endDate) return null;
+  const days = (endDate.getTime() - startDate.getTime()) / 86_400_000;
   return days >= 0 ? String(days) : null;
 }
 

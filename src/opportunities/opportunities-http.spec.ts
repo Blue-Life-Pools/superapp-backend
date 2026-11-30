@@ -94,15 +94,20 @@ describe('Opportunities HTTP scope and intake', () => {
       OR: [{ categories: { has: 'Plumbing' } }, { subcategories: { some: { category: { name: 'Plumbing' } } } }],
     });
   });
-  it('returns the calculated approval time when reading records or changing dates', async () => {
+  it('returns calculated approval and repair times when reading records or changing dates', async () => {
     const http = request(app.getHttpServer());
-    const record = { id: 'existing', propertyName: 'Property', creationDate: new Date('2026-11-27'), approvalDate: new Date('2026-11-28'), approvalTime: '99' };
+    const record = { id: 'existing', propertyName: 'Property', creationDate: new Date('2026-11-27'), approvalDate: new Date('2026-11-28'), actualRepairDate: new Date('2026-11-30'), approvalTime: '99', repairTime: '99' };
     prisma.opportunity.findFirst.mockResolvedValueOnce(record);
     const detail = await http.get('/opportunities/existing').set('Authorization', 'Bearer REPORTS').expect(200);
     expect(detail.body.approvalTime).toBe('1');
+    expect(detail.body.repairTime).toBe('2');
     prisma.opportunity.update.mockResolvedValueOnce({ ...record, approvalDate: new Date('2026-11-30') });
     const updated = await http.patch('/opportunities/existing/work').set('Authorization', 'Bearer REPORTS').send({ approvalDate: '2026-11-30' }).expect(200);
     expect(updated.body.approvalTime).toBe('3');
+    expect(updated.body.repairTime).toBe('0');
+    prisma.opportunity.update.mockResolvedValueOnce({ ...record, actualRepairDate: new Date('2026-11-27') });
+    const reversed = await http.patch('/opportunities/existing/work').set('Authorization', 'Bearer REPORTS').send({ actualRepairDate: '2026-11-27' }).expect(200);
+    expect(reversed.body.repairTime).toBeNull();
   });
   it('lets Reports read details and export without granting edits, imports or mailbox administration', async () => {
     const http = request(app.getHttpServer());
