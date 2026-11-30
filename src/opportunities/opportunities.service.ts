@@ -27,7 +27,10 @@ export class OpportunitiesService {
     const where: Prisma.OpportunityWhereInput = { deletedAt: null };
     if (query.search?.trim()) where.OR = ['propertyName', 'linkedPropertyName', 'estimateNumber', 'name', 'invoiceNumber', 'assignedTechnician', 'contractor'].map((field) => ({ [field]: { contains: query.search!.trim(), mode: 'insensitive' } }));
     if (withStatus && query.status) where.status = filterText(query.status);
-    if (query.property) where.propertyName = query.property;
+    if (query.property?.trim()) {
+      const name = { equals: query.property.trim(), mode: 'insensitive' as const };
+      where.AND = [{ OR: [{ propertyName: name }, { linkedPropertyName: name }, { property: { is: { name } } }] }];
+    }
     if (query.category) where.categories = { has: query.category };
     if (query.contractor) where.contractor = filterText(query.contractor);
     if (query.technician) where.assignedTechnician = filterText(query.technician);

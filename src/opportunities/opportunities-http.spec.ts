@@ -48,6 +48,20 @@ describe('Opportunities HTTP scope and intake', () => {
     for (const role of ['COMMERCIAL', 'REPORTS', 'SUPER_ADMIN', 'OPERATIONS_DIRECTOR']) await request(app.getHttpServer()).get('/opportunities').set('Authorization', `Bearer ${role}`).expect(200);
     for (const role of ['QUALITY', 'HEALTH', 'CHEMICALS']) await request(app.getHttpServer()).get('/opportunities').set('Authorization', `Bearer ${role}`).expect(403);
   });
+  it('combines free-text search with a case-insensitive property filter in history, export and map', async () => {
+    const http = request(app.getHttpServer());
+    const name = { equals: 'timber terrace', mode: 'insensitive' };
+    const filter = [{ OR: [{ propertyName: name }, { linkedPropertyName: name }, { property: { is: { name } } }] }];
+    const query = '?property=timber%20terrace&search=4400';
+    await http.get('/opportunities' + query).set('Authorization', 'Bearer REPORTS').expect(200);
+    const where = prisma.opportunity.count.mock.calls.at(-1)[0].where;
+    expect(where.AND).toEqual(filter);
+    expect(where.OR).toContainEqual({ estimateNumber: { contains: '4400', mode: 'insensitive' } });
+    await http.get('/opportunities/export' + query).set('Authorization', 'Bearer REPORTS').expect(200);
+    expect(prisma.opportunity.findMany.mock.calls.at(-1)[0].where).toEqual(where);
+    await http.get('/opportunities/approved-map' + query).set('Authorization', 'Bearer REPORTS').expect(200);
+    expect(prisma.opportunity.findMany.mock.calls.at(-1)[0].where.AND[0]).toEqual(where);
+  });
   it('lets Reports read details and export without granting edits, imports or mailbox administration', async () => {
     const http = request(app.getHttpServer());
     const authorization = 'Bearer REPORTS';
