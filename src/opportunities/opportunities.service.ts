@@ -16,6 +16,7 @@ const readyForInvoice = {
   OR: [{ invoiceNumber: null }, { invoiceNumber: '' }],
 } satisfies Prisma.OpportunityWhereInput;
 const filterText = (value?: string) => value === missing ? null : value;
+const contractorKey = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
 const withOpportunityDurations = <T extends { creationDate: Date | null; approvalDate: Date | null; actualRepairDate: Date | null }>(item: T) => ({
   ...item,
   approvalTime: elapsedCalendarDays(item.creationDate, item.approvalDate),
@@ -61,16 +62,31 @@ export class OpportunitiesService {
     const where = this.where(query), baseWhere = this.where(query, false), limit = query.limit || 25;
     const total = await this.prisma.opportunity.count({ where });
     const page = Math.min(query.page || 1, Math.max(1, Math.ceil(total / limit)));
-    const [items, counts, options, catalogCategories] = await Promise.all([
+    const [items, counts, options, catalogContractors, catalogCategories] = await Promise.all([
       this.prisma.opportunity.findMany({ where, select, orderBy: this.order(query), skip: (page - 1) * limit, take: limit }),
       this.prisma.opportunity.groupBy({ by: ['status'], where: baseWhere, _count: { _all: true } }),
       this.prisma.opportunity.findMany({ where: { deletedAt: null }, select: { status: true, propertyName: true, categories: true, contractor: true, assignedTechnician: true } }),
+      this.prisma.opportunityContractor.findMany({ select: { name: true } }),
       this.prisma.opportunityCategory.findMany({ where: { subcategories: { some: { opportunities: { some: { deletedAt: null } } } } }, select: { name: true } }),
     ]);
     const values = (field: 'status' | 'propertyName' | 'contractor' | 'assignedTechnician') => [...new Set(options.map((row) => row[field]).filter((value): value is string => value !== null))].sort((a, b) => a.localeCompare(b));
     const count = (status: string) => counts.filter((row) => row.status?.toLowerCase() === status).reduce((sum, row) => sum + row._count._all, 0);
     const categories = [...new Set([...options.flatMap(row => row.categories), ...catalogCategories.map(category => category.name)])].sort();
-    return { items: items.map(withOpportunityDurations), total, page, limit, stats: { all: counts.reduce((sum, row) => sum + row._count._all, 0), pending: count('pending'), accepted: count('accepted'), converted: count('converted') }, facets: { statuses: values('status'), properties: values('propertyName'), categories, contractors: values('contractor'), technicians: values('assignedTechnician'), hasUnspecifiedStatus: options.some((row) => row.status === null) } };
+    const contractors = values('contractor');
+    const contractorOptions = new Map<string, string>();
+    for (const name of [...catalogContractors.map(entry => entry.name), ...contractors]) {
+      const key = contractorKey(name);
+      if (key && !contractorOptions.has(key)) contractorOptions.set(key, name);
+    }
+    return { items: items.map(withOpportunityDurations), total, page, limit, stats: { all: counts.reduce((sum, row) => sum + row._count._all, 0), pending: count('pending'), accepted: count('accepted'), converted: count('converted') }, facets: { statuses: values('status'), properties: values('propertyName'), categories, contractors, contractorOptions: [...contractorOptions.values()].sort((a, b) => a.localeCompare(b)), technicians: values('assignedTechnician'), hasUnspecifiedStatus: options.some((row) => row.status === null) } };
+  }
+  addContractor(value: string) {
+    const name = value.trim().replace(/\s+/g, ' ');
+    if (!name) throw new BadRequestException('Enter a contractor name.');
+    const nameKey = contractorKey(name);
+    return this.prisma.opportunityContractor.upsert({
+      where: { nameKey }, create: { nameKey, name }, update: { nameKey }, select: { name: true },
+    });
   }
   categoryCatalog() {
     return this.prisma.opportunityCategory.findMany({

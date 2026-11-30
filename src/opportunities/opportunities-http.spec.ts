@@ -17,6 +17,7 @@ describe('Opportunities HTTP scope and intake', () => {
     prisma = { opportunity: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]), groupBy: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue({ id: 'existing', propertyName: 'Property' }), findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 'new' }), update: jest.fn().mockResolvedValue({ id: 'existing' }), upsert: jest.fn().mockResolvedValue({ id: 'intake' }) }, property: { findMany: jest.fn().mockResolvedValue([]) } };
     prisma.opportunity.updateMany = jest.fn().mockResolvedValue({ count: 1 });
     prisma.opportunityCategory = { findMany: jest.fn().mockResolvedValue([]), create: jest.fn() };
+    prisma.opportunityContractor = { findMany: jest.fn().mockResolvedValue([{ name: 'Humberto/ Motors' }]), upsert: jest.fn().mockResolvedValue({ name: 'Humberto/ Motors' }) };
     prisma.opportunitySubcategory = { count: jest.fn(), create: jest.fn() };
     const module = await Test.createTestingModule({ controllers: [OpportunitiesController], providers: [OpportunitiesService, { provide: OpportunitiesMailEventsService, useValue: { setEnabled: async () => ({ enabled: true }) } }, { provide: OpportunitiesMailService, useValue: { status: async () => ({ provider: 'Microsoft 365', configured: true }), sync: async () => ({ created: 0 }), reviewMessages: async () => [], resolveReview: async () => ({ id: 'reviewed' }) } }, { provide: PrismaService, useValue: prisma }, { provide: ConfigService, useValue: { get: () => 'test-intake-key' } }, { provide: AuthService, useValue: { session: async (header?: string) => { const role = header?.replace('Bearer ', ''); if (!role) throw new UnauthorizedException(); return { role }; } } }, { provide: APP_GUARD, useClass: AuthGuard }] }).compile();
     app = module.createNestApplication(); app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true })); await app.init();
@@ -77,6 +78,17 @@ describe('Opportunities HTTP scope and intake', () => {
     expect(prisma.opportunityCategory.create.mock.calls.at(-1)[0].data).toEqual({ name: 'Plumbing', nameKey: 'plumbing' });
     await http.post(`/opportunities/category-catalog/${category.id}/subcategories`).set('Authorization', 'Bearer COMMERCIAL').send({ name: 'Valves' }).expect(201, subcategory);
     expect(prisma.opportunitySubcategory.create.mock.calls.at(-1)[0].data).toEqual({ name: 'Valves', nameKey: 'valves', category: { connect: { id: category.id } } });
+  });
+  it('lets opportunity editors add a reusable contractor and matches case variants to the same option', async () => {
+    const http = request(app.getHttpServer());
+    const authorization = 'Bearer REPORTS';
+    const path = '/opportunities/contractor-options';
+    await http.post(path).set('Authorization', 'Bearer CHEMICALS').send({ name: 'Humberto/ Motors' }).expect(403);
+    await http.post(path).set('Authorization', authorization).send({ name: '  ' }).expect(400);
+    await http.post(path).set('Authorization', authorization).send({ name: '  humberto/   motors  ' }).expect(201, { name: 'Humberto/ Motors' });
+    expect(prisma.opportunityContractor.upsert.mock.calls.at(-1)[0].where).toEqual({ nameKey: 'humberto/ motors' });
+    const list = await http.get('/opportunities').set('Authorization', authorization).expect(200);
+    expect(list.body.facets.contractorOptions).toEqual(['Humberto/ Motors']);
   });
   it('validates, replaces and clears subcategory selections independently of legacy categories', async () => {
     const http = request(app.getHttpServer());

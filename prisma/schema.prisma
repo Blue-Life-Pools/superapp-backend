@@ -110,6 +110,11 @@ model Opportunity {
   @@index([estimateNumber])
 }
 
+model OpportunityContractor {
+  nameKey String @id
+  name    String
+}
+
 model OpportunityCategory {
   id            String                   @id @default(uuid())
   name          String

@@ -5,13 +5,15 @@ import { Public, Roles } from '../auth/auth.decorators';
 import { OpportunitiesService } from './opportunities.service';
 import { OpportunitiesMailService } from './opportunities-mail.service';
 import { OpportunitiesMailEventsService } from './opportunities-mail-events.service';
-import { AutomationOpportunityDto, LinkOpportunityEmailDto, OpportunityCategoryNameDto, OpportunityInputDto, OpportunityMailSettingsDto, OpportunityQueryDto, RecordOpportunityInvoiceDto, UpdateOpportunityDto, UpdateOpportunityStatusDto, UpdateOpportunityWorkDto } from './opportunities.dto';
+import { AutomationOpportunityDto, LinkOpportunityEmailDto, OpportunityCategoryNameDto, OpportunityContractorNameDto, OpportunityInputDto, OpportunityMailSettingsDto, OpportunityQueryDto, RecordOpportunityInvoiceDto, UpdateOpportunityDto, UpdateOpportunityStatusDto, UpdateOpportunityWorkDto } from './opportunities.dto';
 
 @Controller('opportunities')
 @Roles('COMMERCIAL')
 export class OpportunitiesController {
   constructor(private readonly opportunities: OpportunitiesService, private readonly mail: OpportunitiesMailService, private readonly events: OpportunitiesMailEventsService) {}
   @Get() @Roles('COMMERCIAL', 'REPORTS') list(@Query() query: OpportunityQueryDto) { return this.opportunities.list(query); }
+  @Post('contractor-options') @Roles('COMMERCIAL', 'REPORTS')
+  addContractor(@Body() body: OpportunityContractorNameDto) { return this.opportunities.addContractor(body.name); }
   @Get('category-catalog') @Roles('COMMERCIAL', 'REPORTS') categoryCatalog() { return this.opportunities.categoryCatalog(); }
   @Post('category-catalog') addCategory(@Body() body: OpportunityCategoryNameDto) { return this.opportunities.addCategory(body.name); }
   @Post('category-catalog/:categoryId/subcategories')

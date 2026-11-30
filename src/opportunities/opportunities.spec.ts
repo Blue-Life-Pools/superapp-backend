@@ -72,6 +72,7 @@ describe('Opportunities service', () => {
     configuredKey = undefined;
     prisma = { opportunity: { count: jest.fn().mockResolvedValue(2616), findMany: jest.fn().mockImplementation(async args => args.select.id ? [] : [{ status: 'Pending', propertyName: 'Test property', categories: ['Filter'], contractor: 'Blue Life', assignedTechnician: 'Jose' }]), groupBy: jest.fn().mockResolvedValue([{ status: 'Pending', _count: { _all: 638 } }, { status: 'Converted', _count: { _all: 1840 } }, { status: 'Accepted', _count: { _all: 79 } }, { status: null, _count: { _all: 2 } }]), findFirst: jest.fn(), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockImplementation(async args => args.create), create: jest.fn(), update: jest.fn(), createMany: jest.fn() }, property: { findMany: jest.fn().mockResolvedValue([{ id: 'property-id', name: 'Test property' }]) } };
     prisma.opportunityCategory = { findMany: jest.fn().mockResolvedValue([{ name: 'Plumbing' }]) };
+    prisma.opportunityContractor = { findMany: jest.fn().mockResolvedValue([{ name: 'Humberto/ Motors' }, { name: 'BLUE LIFE' }]) };
     prisma.$transaction = jest.fn(async callback => callback(prisma));
     service = new OpportunitiesService(prisma, { get: () => configuredKey } as unknown as ConfigService);
   });
@@ -81,6 +82,8 @@ describe('Opportunities service', () => {
     expect(prisma.opportunity.findMany.mock.calls[0][0]).toMatchObject({ skip: 25, take: 25, where: { status: 'Pending', AND: [{ OR: [{ categories: { has: 'Filter' } }, { subcategories: { some: { category: { name: 'Filter' } } } }] }], creationDate: { gte: new Date('2026-01-01Z'), lte: new Date('2026-11-13Z') } } });
     expect(prisma.opportunity.groupBy.mock.calls[0][0].where.status).toBeUndefined(); expect(prisma.opportunity.groupBy.mock.calls[0][0].take).toBeUndefined();
     expect(result.facets.categories).toEqual(['Filter', 'Plumbing']);
+    expect(result.facets.contractorOptions).toEqual(['BLUE LIFE', 'Humberto/ Motors']);
+    expect(result.facets.contractors).toEqual(['Blue Life']);
     expect(prisma.opportunity.findMany.mock.calls[0][0].select.sourceMetadata).toBeUndefined();
   });
   it('clamps the final page and rejects reversed date ranges before querying', async () => {

@@ -47,6 +47,9 @@ export class LinkOpportunityEmailDto {
 export class OpportunityCategoryNameDto {
   @IsString() @Matches(/\S/) @MaxLength(120) name!: string;
 }
+export class OpportunityContractorNameDto {
+  @IsString() @Matches(/\S/) @MaxLength(300) name!: string;
+}
 export class AutomationOpportunityDto extends OmitType(OpportunityInputDto, ['subcategoryIds'] as const) {
   @IsString() @IsNotEmpty() @MaxLength(1000) externalId!: string;
   @IsEmail() mailbox!: string;
