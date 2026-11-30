@@ -2,7 +2,7 @@ import { BadRequestException, ServiceUnavailableException, UnauthorizedException
 import { ConfigService } from '@nestjs/config';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
-import { buildPropertyMatches, dateValue, moneyValue, normalizeOpportunity, opportunityFields, parseOpportunityCsv } from './opportunity-data';
+import { approvalTimeInDays, buildPropertyMatches, dateValue, moneyValue, normalizeOpportunity, opportunityFields, parseOpportunityCsv } from './opportunity-data';
 import { OpportunitiesService } from './opportunities.service';
 import { AutomationOpportunityDto, OpportunityInputDto, OpportunityQueryDto } from './opportunities.dto';
 import { allowedAreas } from '../auth/auth.constants';
@@ -12,6 +12,16 @@ const sourceRow = ['Test property', 'Test property', '7108', '1,250.50', 'Pendin
 const csv = (rows: string[][]) => Buffer.from([headers, ...rows].map(row => row.map(cell => `"${cell.replaceAll('"', '""')}"`).join(',')).join('\r\n'));
 
 describe('Opportunity source data', () => {
+  it.each([
+    ['2026-10-31', '2026-11-01', '1'],
+    ['2026-11-27', '2026-11-30', '3'],
+    ['2026-11-30', '2026-11-30', '0'],
+    ['2026-11-30', '2026-11-29', null],
+    ['2026-11-30', null, null],
+    [null, '2026-11-30', null],
+  ])('calculates calendar days from %s to %s', (created, approved, expected) => {
+    expect(approvalTimeInDays(dateValue(created), dateValue(approved))).toBe(expected);
+  });
   it('preserves all 22 fields, blanks, zero values, categories and original source text', () => {
     const [row] = parseOpportunityCsv(csv([sourceRow]), 'source.csv');
     expect(opportunityFields.every(field => field in row)).toBe(true);
@@ -87,15 +97,17 @@ describe('Opportunities service', () => {
   });
   it('updates only supplied fields so inline statuses cannot replace dates, amounts or repairs', async () => {
     prisma.opportunity.findFirst.mockResolvedValue({ id: 'id', propertyName: 'Test property', linkedPropertyName: null });
+    prisma.opportunity.update.mockResolvedValue({ id: 'id', status: 'Accepted' });
     await service.update('id', { status: 'Accepted' });
     expect(prisma.opportunity.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'Accepted' } }));
     await service.remove('id'); expect(prisma.opportunity.update.mock.calls[1][0].data.deletedAt).toBeInstanceOf(Date);
   });
   it('exports all matching rows and all 22 columns without a page limit', async () => {
-    prisma.opportunity.findMany.mockResolvedValue([{ ...normalizeOpportunity(Object.fromEntries(opportunityFields.map((field, index) => [field, sourceRow[index]]))), id: 'id', subcategories: [{ category: { name: 'Additional category' } }] }]);
+    prisma.opportunity.findMany.mockResolvedValue([{ ...normalizeOpportunity(Object.fromEntries(opportunityFields.map((field, index) => [field, sourceRow[index]]))), id: 'id', approvalDate: new Date('2026-11-14T00:00:00Z'), subcategories: [{ category: { name: 'Additional category' } }] }]);
     const result = await service.exportCsv(Object.assign(new OpportunityQueryDto(), { page: 88, limit: 25 }));
     expect(result).toContain('"Created / received date"'); expect(result).toContain('"1250.50"'); expect(result).toContain('"2026-11-13"');
     expect(result).toContain('Additional category');
+    expect(parseOpportunityCsv(Buffer.from(result), 'export.csv')[0].approvalTime).toBe('1');
     expect(prisma.opportunity.findMany.mock.calls[0][0].take).toBeUndefined(); expect(prisma.opportunity.findMany.mock.calls[0][0].skip).toBeUndefined();
   });
   it('fails closed without an intake key and rejects wrong keys or a different mailbox', async () => {

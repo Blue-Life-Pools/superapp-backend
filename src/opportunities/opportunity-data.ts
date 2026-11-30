@@ -26,6 +26,13 @@ export function dateValue(value: unknown): Date | null {
   if (result.getUTCFullYear() !== year || result.getUTCMonth() !== month - 1 || result.getUTCDate() !== day) throw new Error(`Invalid date: ${raw}.`);
   return result;
 }
+
+export function approvalTimeInDays(creationDate: Date | null, approvalDate: Date | null) {
+  if (!creationDate || !approvalDate) return null;
+  const days = (approvalDate.getTime() - creationDate.getTime()) / 86_400_000;
+  return days >= 0 ? String(days) : null;
+}
+
 export function moneyValue(value: unknown): string | null {
   const raw = text(value);
   if (!raw) return null;
