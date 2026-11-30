@@ -21,8 +21,8 @@ export function canonicalContractorName(name: string) {
 const text = (value: unknown) => value === null || value === undefined || !String(value).trim() ? null : String(value).trim();
 const headerKey = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 const requesterDepartments = new Map([
-  ['operaciones', 'Operaciones'], ['operations', 'Operaciones'], ['tecnico', 'Operaciones'], ['technician', 'Operaciones'], ['manager', 'Operaciones'],
-  ['comercial', 'Comercial'], ['commercial', 'Comercial'],
+  ['operaciones', 'Operations'], ['operations', 'Operations'], ['tecnico', 'Operations'], ['technician', 'Operations'], ['manager', 'Operations'],
+  ['comercial', 'Commercial'], ['commercial', 'Commercial'],
   ['health department', 'Health Department'], ['health deparment', 'Health Department'], ['healt department', 'Health Department'], ['health dept', 'Health Department'],
 ]);
 
@@ -64,7 +64,11 @@ export function normalizeOpportunity(input: Partial<Record<OpportunityField, unk
     const value = input[field];
     if ((dateFields as readonly string[]).includes(field)) result[field] = dateValue(value);
     else if (field === 'estimateAmount' || field === 'invoiceAmount') result[field] = moneyValue(value);
-    else if (field === 'categories') result[field] = [...new Set((Array.isArray(value) ? value : text(value)?.split(',') || []).map((item) => text(item)).filter((item): item is string => Boolean(item) && item !== '[]'))];
+    else if (field === 'categories') {
+      const labels = (Array.isArray(value) ? value : text(value)?.split(',') || [])
+        .map(text).filter((label): label is string => Boolean(label) && label !== '[]');
+      result[field] = [...new Set(labels.map(label => label.toLowerCase() === 'flotador' ? 'Float' : label))];
+    }
     else if (field === 'contractor') {
       const contractor = text(value);
       result[field] = contractor ? canonicalContractorName(contractor) : null;
