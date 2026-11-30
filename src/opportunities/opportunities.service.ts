@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AutomationOpportunityDto, OpportunityInputDto, OpportunityQueryDto, RecordOpportunityInvoiceDto, UpdateOpportunityDto } from './opportunities.dto';
-import { elapsedCalendarDays, buildPropertyMatches, dateValue, normalizeOpportunity, opportunityFields, parseOpportunityCsv, propertyKey } from './opportunity-data';
+import { elapsedCalendarDays, buildPropertyMatches, canonicalContractorName, contractorKey, dateValue, normalizeOpportunity, opportunityFields, parseOpportunityCsv, propertyKey } from './opportunity-data';
 import { approvedOpportunityStatuses, buildApprovedOpportunityMap } from './opportunity-map';
 import { opportunitySubcategoryLinks, opportunitySubcategorySelect } from './opportunity-taxonomy';
 
@@ -16,7 +16,6 @@ const readyForInvoice = {
   OR: [{ invoiceNumber: null }, { invoiceNumber: '' }],
 } satisfies Prisma.OpportunityWhereInput;
 const filterText = (value?: string) => value === missing ? null : value;
-const contractorKey = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
 const withOpportunityDurations = <T extends { creationDate: Date | null; approvalDate: Date | null; actualRepairDate: Date | null }>(item: T) => ({
   ...item,
   approvalTime: elapsedCalendarDays(item.creationDate, item.approvalDate),
@@ -43,7 +42,7 @@ export class OpportunitiesService {
         OR: [{ categories: { has: query.category } }, { subcategories: { some: { category: { name: query.category } } } }],
       }];
     }
-    if (query.contractor) where.contractor = filterText(query.contractor);
+    if (query.contractor) where.contractor = query.contractor === missing ? null : canonicalContractorName(query.contractor);
     if (query.technician) where.assignedTechnician = filterText(query.technician);
     try {
       if (query.from || query.to) {
@@ -74,14 +73,15 @@ export class OpportunitiesService {
     const categories = [...new Set([...options.flatMap(row => row.categories), ...catalogCategories.map(category => category.name)])].sort();
     const contractors = values('contractor');
     const contractorOptions = new Map<string, string>();
-    for (const name of [...catalogContractors.map(entry => entry.name), ...contractors]) {
+    for (const rawName of [...catalogContractors.map(entry => entry.name), ...contractors]) {
+      const name = canonicalContractorName(rawName);
       const key = contractorKey(name);
       if (key && !contractorOptions.has(key)) contractorOptions.set(key, name);
     }
     return { items: items.map(withOpportunityDurations), total, page, limit, stats: { all: counts.reduce((sum, row) => sum + row._count._all, 0), pending: count('pending'), accepted: count('accepted'), converted: count('converted') }, facets: { statuses: values('status'), properties: values('propertyName'), categories, contractors, contractorOptions: [...contractorOptions.values()].sort((a, b) => a.localeCompare(b)), technicians: values('assignedTechnician'), hasUnspecifiedStatus: options.some((row) => row.status === null) } };
   }
   addContractor(value: string) {
-    const name = value.trim().replace(/\s+/g, ' ');
+    const name = canonicalContractorName(value.trim().replace(/\s+/g, ' '));
     if (!name) throw new BadRequestException('Enter a contractor name.');
     const nameKey = contractorKey(name);
     return this.prisma.opportunityContractor.upsert({

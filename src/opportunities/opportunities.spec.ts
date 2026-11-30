@@ -45,6 +45,17 @@ describe('Opportunity source data', () => {
   ])('normalizes the requester %s without guessing unknown departments', (requestedBy, expected) => {
     expect(normalizeOpportunity({ requestedBy })).toEqual({ requestedBy: expected });
   });
+  it.each([
+    ['Brian', 'Brian/ Responsable Pools'],
+    [' BRIAN / Responsable Pool ', 'Brian/ Responsable Pools'],
+    ['Blue Life', 'BlueLife Pools'],
+    ['Blue Life Pool', 'BlueLife Pools'],
+    ['BlueLife Pools', 'BlueLife Pools'],
+    ['Blue Life Plumbing', 'Blue Life Plumbing'],
+    ['Jesus Electric', 'Jesus Electric'],
+  ])('normalizes contractor alias %s', (contractor, expected) => {
+    expect(normalizeOpportunity({ contractor })).toEqual({ contractor: expected });
+  });
   it('validates dates and monetary precision without turning missing amounts into zero', () => {
     expect(dateValue('2/29/2024')).toEqual(new Date('2024-02-29T00:00:00Z'));
     expect(() => dateValue('2/29/2026')).toThrow(); expect(() => dateValue('2026-13-01')).toThrow();
@@ -82,7 +93,7 @@ describe('Opportunities service', () => {
     expect(prisma.opportunity.findMany.mock.calls[0][0]).toMatchObject({ skip: 25, take: 25, where: { status: 'Pending', AND: [{ OR: [{ categories: { has: 'Filter' } }, { subcategories: { some: { category: { name: 'Filter' } } } }] }], creationDate: { gte: new Date('2026-01-01Z'), lte: new Date('2026-11-13Z') } } });
     expect(prisma.opportunity.groupBy.mock.calls[0][0].where.status).toBeUndefined(); expect(prisma.opportunity.groupBy.mock.calls[0][0].take).toBeUndefined();
     expect(result.facets.categories).toEqual(['Filter', 'Plumbing']);
-    expect(result.facets.contractorOptions).toEqual(['BLUE LIFE', 'Humberto/ Motors']);
+    expect(result.facets.contractorOptions).toEqual(['BlueLife Pools', 'Humberto/ Motors']);
     expect(result.facets.contractors).toEqual(['Blue Life']);
     expect(prisma.opportunity.findMany.mock.calls[0][0].select.sourceMetadata).toBeUndefined();
   });

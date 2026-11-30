@@ -8,6 +8,16 @@ const csvNames = [
   ['Title', 'Property'], ['Link Propiedad', 'Linked property'], ['Número Estimado', 'N�mero Estimado', 'Estimate number'], ['Valor estimado Bluelife', 'Estimate amount'], ['Estatus', 'Status'], ['Categorización', 'Categorizaci�n', 'Categories'], ['CONTRACTOR', 'Contractor'], ['Oportunity Name', 'Opportunity name'], ['Fecha de Creación', 'Fecha de Creaci�n', 'Created / received date'], ['Solicitado por', 'Requested by'], ['Fecha Aprobación', 'Fecha Aprobaci�n', 'Approval date'], ['Aprobado Por', 'Approved by'], ['Fecha de Reparación Estimada', 'Fecha de Reparaci�n Estimada', 'Estimated repair date'], ['Skimmer'], ['Tech Asignado', 'Assigned technician'], ['Fecha de Reparación Real', 'Fecha de Reparaci�n Real', 'Actual repair date'], ['%23 Invoice', '# Invoice', 'Invoice number'], ['Valor de Invoice', 'Invoice amount'], ['Fecha Invoice', 'Invoice date'], ['Tiempo en ser aprobado', 'Time to approve'], ['Tiempo en ser reparado', 'Time to repair'], ['Tiempo en ser facturado', 'Time to invoice'],
 ];
 export const propertyKey = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
+export const contractorKey = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
+const contractorAliases = new Map([
+  ...['brian', 'brian/responsable pool', 'brian/responsable pools', 'brian responsable pool', 'brian responsable pools']
+    .map(name => [name, 'Brian/ Responsable Pools'] as const),
+  ...['blue life', 'blue life pool', 'blue life pools', 'bluelife', 'bluelife pool', 'bluelife pools']
+    .map(name => [name, 'BlueLife Pools'] as const),
+]);
+export function canonicalContractorName(name: string) {
+  return contractorAliases.get(contractorKey(name).replace(/\s*\/\s*/g, '/')) ?? name;
+}
 const text = (value: unknown) => value === null || value === undefined || !String(value).trim() ? null : String(value).trim();
 const headerKey = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 const requesterDepartments = new Map([
@@ -55,7 +65,10 @@ export function normalizeOpportunity(input: Partial<Record<OpportunityField, unk
     if ((dateFields as readonly string[]).includes(field)) result[field] = dateValue(value);
     else if (field === 'estimateAmount' || field === 'invoiceAmount') result[field] = moneyValue(value);
     else if (field === 'categories') result[field] = [...new Set((Array.isArray(value) ? value : text(value)?.split(',') || []).map((item) => text(item)).filter((item): item is string => Boolean(item) && item !== '[]'))];
-    else if (field === 'requestedBy') {
+    else if (field === 'contractor') {
+      const contractor = text(value);
+      result[field] = contractor ? canonicalContractorName(contractor) : null;
+    } else if (field === 'requestedBy') {
       const requester = text(value);
       result[field] = requester ? requesterDepartments.get(propertyKey(requester)) ?? requester : null;
     } else if (field === 'inSkimmer') {

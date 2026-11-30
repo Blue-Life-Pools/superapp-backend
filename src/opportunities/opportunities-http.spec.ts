@@ -89,6 +89,11 @@ describe('Opportunities HTTP scope and intake', () => {
     expect(prisma.opportunityContractor.upsert.mock.calls.at(-1)[0].where).toEqual({ nameKey: 'humberto/ motors' });
     const list = await http.get('/opportunities').set('Authorization', authorization).expect(200);
     expect(list.body.facets.contractorOptions).toEqual(['Humberto/ Motors']);
+    prisma.opportunityContractor.upsert.mockResolvedValueOnce({ name: 'Brian/ Responsable Pools' });
+    await http.post(path).set('Authorization', authorization).send({ name: 'Brian' }).expect(201, { name: 'Brian/ Responsable Pools' });
+    expect(prisma.opportunityContractor.upsert.mock.calls.at(-1)[0].where).toEqual({ nameKey: 'brian/ responsable pools' });
+    await http.get('/opportunities?contractor=Blue%20Life').set('Authorization', authorization).expect(200);
+    expect(prisma.opportunity.count.mock.calls.at(-1)[0].where.contractor).toBe('BlueLife Pools');
   });
   it('validates, replaces and clears subcategory selections independently of legacy categories', async () => {
     const http = request(app.getHttpServer());
