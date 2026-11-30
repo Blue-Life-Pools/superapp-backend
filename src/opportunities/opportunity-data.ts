@@ -10,6 +10,11 @@ const csvNames = [
 export const propertyKey = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
 const text = (value: unknown) => value === null || value === undefined || !String(value).trim() ? null : String(value).trim();
 const headerKey = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+const requesterDepartments = new Map([
+  ['operaciones', 'Operaciones'], ['operations', 'Operaciones'], ['tecnico', 'Operaciones'], ['technician', 'Operaciones'], ['manager', 'Operaciones'],
+  ['comercial', 'Comercial'], ['commercial', 'Comercial'],
+  ['health department', 'Health Department'], ['health deparment', 'Health Department'], ['healt department', 'Health Department'], ['health dept', 'Health Department'],
+]);
 
 export function dateValue(value: unknown): Date | null {
   const raw = text(value);
@@ -43,7 +48,10 @@ export function normalizeOpportunity(input: Partial<Record<OpportunityField, unk
     if ((dateFields as readonly string[]).includes(field)) result[field] = dateValue(value);
     else if (field === 'estimateAmount' || field === 'invoiceAmount') result[field] = moneyValue(value);
     else if (field === 'categories') result[field] = [...new Set((Array.isArray(value) ? value : text(value)?.split(',') || []).map((item) => text(item)).filter((item): item is string => Boolean(item) && item !== '[]'))];
-    else if (field === 'inSkimmer') {
+    else if (field === 'requestedBy') {
+      const requester = text(value);
+      result[field] = requester ? requesterDepartments.get(propertyKey(requester)) ?? requester : null;
+    } else if (field === 'inSkimmer') {
       if (value === null || value === '') result[field] = null;
       else if (value === true || String(value).toLowerCase() === 'true') result[field] = true;
       else if (value === false || String(value).toLowerCase() === 'false') result[field] = false;

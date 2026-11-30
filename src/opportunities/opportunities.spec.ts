@@ -28,6 +28,13 @@ describe('Opportunity source data', () => {
     expect(rows.every(row => row.estimateNumber === '7108')).toBe(true);
     expect(new Set(parseOpportunityCsv(csv([another, sourceRow, sourceRow]), 'renamed.csv').map(row => row.sourceRecordId))).toEqual(new Set(rows.map(row => row.sourceRecordId)));
   });
+  it.each([
+    ['Técnico', 'Operaciones'], ['Manager', 'Operaciones'], ['operations', 'Operaciones'],
+    [' COMERCIAL ', 'Comercial'], ['Health Deparment', 'Health Department'], ['Healt Department', 'Health Department'],
+    ['', null], ['External requester', 'External requester'],
+  ])('normalizes the requester %s without guessing unknown departments', (requestedBy, expected) => {
+    expect(normalizeOpportunity({ requestedBy })).toEqual({ requestedBy: expected });
+  });
   it('validates dates and monetary precision without turning missing amounts into zero', () => {
     expect(dateValue('2/29/2024')).toEqual(new Date('2024-02-29T00:00:00Z'));
     expect(() => dateValue('2/29/2026')).toThrow(); expect(() => dateValue('2026-13-01')).toThrow();
