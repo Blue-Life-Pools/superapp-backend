@@ -65,6 +65,34 @@ describe('Opportunities HTTP scope and intake', () => {
       } });
     }
   });
+  it('edits recorded invoices in place with invoice-only access for Chemicals', async () => {
+    const http = request(app.getHttpServer());
+    const path = '/opportunities/existing/recorded-invoice';
+    const updatedAt = new Date('2026-12-01T12:00:00Z');
+    const current = { id: 'existing', propertyName: 'Property', invoiceNumber: 'INV-101', invoiceAmount: null, invoiceDate: null, status: 'Converted', updatedAt };
+    const changes = { propertyName: 'New Property', name: 'Motor repair', approvalDate: '2026-11-28', invoiceAmount: '150.25' };
+    await http.patch(path).send(changes).expect(401);
+    await http.patch(path).set('Authorization', 'Bearer QUALITY').send(changes).expect(403);
+    await http.patch(path).set('Authorization', 'Bearer CHEMICALS').send(changes).expect(403);
+    await http.patch(path).set('Authorization', 'Bearer REPORTS').send({ status: 'Pending' }).expect(400);
+
+    prisma.opportunity.findFirst.mockResolvedValueOnce(current);
+    prisma.property.findMany.mockResolvedValueOnce([{ id: 'new-property', name: 'New Property' }]);
+    prisma.opportunity.update.mockResolvedValueOnce({ ...current, ...changes });
+    await http.patch(path).set('Authorization', 'Bearer REPORTS').send(changes).expect(200);
+    expect(prisma.opportunity.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { id: 'existing', deletedAt: null, updatedAt },
+      data: { ...changes, linkedPropertyName: 'New Property', propertyId: 'new-property', approvalDate: new Date('2026-11-28'), status: 'Converted' },
+    }));
+
+    prisma.opportunity.findFirst.mockResolvedValueOnce(current);
+    await http.patch(path).set('Authorization', 'Bearer CHEMICALS').send({ invoiceAmount: '0' }).expect(200);
+    expect(prisma.opportunity.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: { invoiceAmount: '0', status: 'Converted' } }));
+    prisma.opportunity.findFirst.mockResolvedValueOnce(current);
+    await http.patch(path).set('Authorization', 'Bearer REPORTS').send({ invoiceNumber: null }).expect(400);
+    prisma.opportunity.findFirst.mockResolvedValueOnce(null);
+    await http.patch(path).set('Authorization', 'Bearer REPORTS').send({ invoiceNumber: 'INV-102' }).expect(404);
+  });
   it('allows Commercial, Reports and administrators to read the list, while rejecting unrelated areas and anonymous requests', async () => {
     await request(app.getHttpServer()).get('/opportunities').expect(401);
     for (const role of ['COMMERCIAL', 'REPORTS', 'SUPER_ADMIN', 'OPERATIONS_DIRECTOR']) await request(app.getHttpServer()).get('/opportunities').set('Authorization', `Bearer ${role}`).expect(200);

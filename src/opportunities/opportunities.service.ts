@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
-import { AutomationOpportunityDto, OpportunityInputDto, OpportunityQueryDto, RecordedInvoiceQueryDto, RecordOpportunityInvoiceDto, UpdateOpportunityDto } from './opportunities.dto';
+import { AutomationOpportunityDto, OpportunityInputDto, OpportunityQueryDto, RecordedInvoiceQueryDto, RecordOpportunityInvoiceDto, recordedInvoiceFields, UpdateOpportunityDto, UpdateRecordedInvoiceDto } from './opportunities.dto';
 import { elapsedCalendarDays, buildPropertyMatches, canonicalContractorName, contractorKey, dateValue, normalizeOpportunity, opportunityFields, parseOpportunityCsv, propertyKey } from './opportunity-data';
 import { approvedOpportunityStatuses, buildApprovedOpportunityMap } from './opportunity-map';
 import { opportunitySubcategoryLinks, opportunitySubcategorySelect } from './opportunity-taxonomy';
@@ -15,6 +15,15 @@ const readyForInvoice = {
   status: { equals: 'Repair Done', mode: 'insensitive' },
   OR: [{ invoiceNumber: null }, { invoiceNumber: '' }],
 } satisfies Prisma.OpportunityWhereInput;
+const hasRecordedInvoice = {
+  deletedAt: null,
+  OR: recordedInvoiceFields.map(field => ({ [field]: { not: null } })),
+} satisfies Prisma.OpportunityWhereInput;
+const recordedInvoiceSelect = {
+  id: true, propertyName: true, estimateNumber: true, name: true, status: true,
+  creationDate: true, approvalDate: true, actualRepairDate: true, assignedTechnician: true, estimateAmount: true,
+  invoiceNumber: true, invoiceAmount: true, invoiceDate: true,
+} satisfies Prisma.OpportunitySelect;
 const filterText = (value?: string) => value === missing ? null : value;
 const withOpportunityDurations = <T extends { creationDate: Date | null; approvalDate: Date | null; actualRepairDate: Date | null }>(item: T) => ({
   ...item,
@@ -156,8 +165,7 @@ export class OpportunitiesService {
   async recordedInvoices(query: RecordedInvoiceQueryDto) {
     const search = query.search?.trim();
     const where: Prisma.OpportunityWhereInput = {
-      deletedAt: null,
-      OR: [{ invoiceNumber: { not: null } }, { invoiceAmount: { not: null } }, { invoiceDate: { not: null } }],
+      ...hasRecordedInvoice,
       ...(search ? { AND: [{ OR: ['propertyName', 'estimateNumber', 'invoiceNumber'].map(field => ({ [field]: { contains: search, mode: 'insensitive' } })) }] } : {}),
     };
     const total = await this.prisma.opportunity.count({ where });
@@ -165,14 +173,38 @@ export class OpportunitiesService {
     const page = Math.min(query.page || 1, Math.max(1, Math.ceil(total / limit)));
     const items = await this.prisma.opportunity.findMany({
       where, skip: (page - 1) * limit, take: limit,
-      select: {
-        id: true, propertyName: true, estimateNumber: true, name: true, status: true,
-        creationDate: true, approvalDate: true, actualRepairDate: true, assignedTechnician: true, estimateAmount: true,
-        invoiceNumber: true, invoiceAmount: true, invoiceDate: true,
-      },
+      select: recordedInvoiceSelect,
       orderBy: [{ invoiceDate: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }],
     });
     return { items, total, page, limit };
+  }
+  async updateRecordedInvoice(id: string, input: UpdateRecordedInvoiceDto) {
+    const previous = await this.prisma.opportunity.findFirst({
+      where: { id, ...hasRecordedInvoice },
+      select: { ...recordedInvoiceSelect, updatedAt: true },
+    });
+    if (!previous) throw new NotFoundException('Recorded invoice not found.');
+    const data = this.normalize(input);
+    const next = { ...previous, ...data };
+    if (!recordedInvoiceFields.some(field => next[field] != null)) {
+      throw new BadRequestException('Keep at least one invoice field filled in.');
+    }
+    if (typeof data.propertyName === 'string') {
+      data.linkedPropertyName = data.propertyName;
+      data.propertyId = await this.matchProperty(data);
+    }
+    try {
+      return await this.prisma.opportunity.update({
+        where: { id, deletedAt: null, updatedAt: previous.updatedAt },
+        data: { ...data, status: 'Converted' } as Prisma.OpportunityUncheckedUpdateInput,
+        select: recordedInvoiceSelect,
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new ConflictException('This invoice was updated elsewhere. Cancel the edit and refresh before trying again.');
+      }
+      throw error;
+    }
   }
   async recordInvoice(id: string, input: RecordOpportunityInvoiceDto) {
     const data = this.normalize(input) as Prisma.OpportunityUpdateManyMutationInput;

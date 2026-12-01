@@ -30,6 +30,11 @@ export class OpportunityInputDto {
 }
 export class UpdateOpportunityDto extends PartialType(OpportunityInputDto) {}
 export class UpdateOpportunityWorkDto extends OmitType(UpdateOpportunityDto, ['invoiceNumber', 'invoiceAmount', 'invoiceDate', 'invoiceTime'] as const) {}
+export const recordedInvoiceFields = ['invoiceNumber', 'invoiceAmount', 'invoiceDate'] as const;
+export class UpdateRecordedInvoiceDto extends PickType(UpdateOpportunityDto, [
+  'propertyName', 'estimateNumber', 'name', 'creationDate', 'approvalDate', 'actualRepairDate',
+  'assignedTechnician', 'estimateAmount', ...recordedInvoiceFields,
+] as const) {}
 export class UpdateOpportunityStatusDto {
   @ValidateIf((_body, status) => status !== null) @IsString() @MaxLength(80) status!: string | null;
 }
