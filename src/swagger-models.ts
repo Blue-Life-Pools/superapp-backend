@@ -18,7 +18,7 @@ import {
 } from './properties/dto/create-property.dto';
 import { CreateProposalFollowUpDto } from './properties/dto/create-proposal-follow-up.dto';
 import { CreateSalesActivityDto } from './properties/dto/create-sales-activity.dto';
-import { CreateWaterBodyDto } from './properties/dto/create-water-body.dto';
+import { CreateWaterBodyDto, waterBodyTypes } from './properties/dto/create-water-body.dto';
 import { UpdatePropertyDto } from './properties/dto/update-property.dto';
 import { UpdateSalesActivityStatusDto } from './properties/dto/update-sales-activity-status.dto';
 import { UpdateSalesActivityDto } from './properties/dto/update-sales-activity.dto';
@@ -141,16 +141,7 @@ export function configureSwaggerModels() {
   stringFields(CreateWaterBodyDto, ['name']);
   required(CreateWaterBodyDto, 'type', {
     type: String,
-    enum: [
-      'POOL',
-      'SWIMMING_POOL',
-      'SPA',
-      'FOUNTAIN',
-      'KIDDIE_POOL',
-      'SPLASH_PAD',
-      'DECORATIVE_WATER_FEATURE',
-      'OTHER',
-    ],
+    enum: waterBodyTypes,
   });
   optional(CreateWaterBodyDto, 'size', {
     type: String,

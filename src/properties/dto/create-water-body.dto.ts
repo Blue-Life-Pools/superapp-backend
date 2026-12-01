@@ -9,6 +9,18 @@ import {
   Min,
 } from 'class-validator';
 
+export const waterBodyTypes = [
+  'POOL',
+  'SWIMMING_POOL',
+  'SPA',
+  'COLD_PLUNGE',
+  'FOUNTAIN',
+  'KIDDIE_POOL',
+  'SPLASH_PAD',
+  'DECORATIVE_WATER_FEATURE',
+  'OTHER',
+];
+
 export class CreateWaterBodyDto {
   @IsString()
   name: string;
@@ -22,16 +34,7 @@ export class CreateWaterBodyDto {
       ? value.trim().toUpperCase()
       : value,
   )
-  @IsIn([
-    'POOL',
-    'SWIMMING_POOL',
-    'SPA',
-    'FOUNTAIN',
-    'KIDDIE_POOL',
-    'SPLASH_PAD',
-    'DECORATIVE_WATER_FEATURE',
-    'OTHER',
-  ])
+  @IsIn(waterBodyTypes)
   type: string;
 
   @IsOptional()
