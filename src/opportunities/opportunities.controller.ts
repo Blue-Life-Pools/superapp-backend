@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { Public, Roles } from '../auth/auth.decorators';
@@ -6,7 +6,7 @@ import type { AuthenticatedRequest } from '../auth/auth.guard';
 import { OpportunitiesService } from './opportunities.service';
 import { OpportunitiesMailService } from './opportunities-mail.service';
 import { OpportunitiesMailEventsService } from './opportunities-mail-events.service';
-import { AutomationOpportunityDto, LinkOpportunityEmailDto, OpportunityCategoryNameDto, OpportunityContractorNameDto, OpportunityInputDto, OpportunityMailSettingsDto, OpportunityQueryDto, RecordedInvoiceQueryDto, RecordOpportunityInvoiceDto, recordedInvoiceFields, UpdateOpportunityDto, UpdateOpportunityStatusDto, UpdateOpportunityWorkDto, UpdateRecordedInvoiceDto } from './opportunities.dto';
+import { AutomationOpportunityDto, LinkOpportunityEmailDto, OpportunityCategoryNameDto, OpportunityContractorNameDto, OpportunityInputDto, OpportunityMailSettingsDto, OpportunityQueryDto, RecordedInvoiceQueryDto, RecordOpportunityInvoiceDto, UpdateOpportunityDto, UpdateOpportunityStatusDto, UpdateOpportunityWorkDto, UpdateRecordedInvoiceDto } from './opportunities.dto';
 
 @Controller('opportunities')
 @Roles('COMMERCIAL', 'REPORTS')
@@ -57,10 +57,7 @@ export class OpportunitiesController {
     return this.opportunities.recordInvoice(id, body);
   }
   @Patch(':id/recorded-invoice') @Roles('COMMERCIAL', 'REPORTS', 'CHEMICALS')
-  updateRecordedInvoice(@Param('id') id: string, @Body() body: UpdateRecordedInvoiceDto, @Req() request: AuthenticatedRequest) {
-    if (request.appUser?.role === 'CHEMICALS' && Object.keys(body).some(field => !recordedInvoiceFields.some(allowed => allowed === field))) {
-      throw new ForbiddenException('This account can edit invoice number, amount and date.');
-    }
+  updateRecordedInvoice(@Param('id') id: string, @Body() body: UpdateRecordedInvoiceDto) {
     return this.opportunities.updateRecordedInvoice(id, body);
   }
   @Patch(':id/status')

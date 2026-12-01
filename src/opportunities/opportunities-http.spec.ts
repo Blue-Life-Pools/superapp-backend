@@ -65,25 +65,28 @@ describe('Opportunities HTTP scope and intake', () => {
       } });
     }
   });
-  it('edits recorded invoices in place with invoice-only access for Chemicals', async () => {
+  it('lets Chemicals update shared work and invoice fields on a recorded opportunity', async () => {
     const http = request(app.getHttpServer());
     const path = '/opportunities/existing/recorded-invoice';
     const updatedAt = new Date('2026-12-01T12:00:00Z');
     const current = { id: 'existing', propertyName: 'Property', invoiceNumber: 'INV-101', invoiceAmount: null, invoiceDate: null, status: 'Converted', updatedAt };
-    const changes = { propertyName: 'New Property', name: 'Motor repair', approvalDate: '2026-11-28', invoiceAmount: '150.25' };
+    const changes = { propertyName: 'New Property', name: 'Motor repair', approvalDate: '2026-11-28', assignedTechnician: 'Current Technician', invoiceAmount: '150.25' };
     await http.patch(path).send(changes).expect(401);
     await http.patch(path).set('Authorization', 'Bearer QUALITY').send(changes).expect(403);
-    await http.patch(path).set('Authorization', 'Bearer CHEMICALS').send(changes).expect(403);
-    await http.patch(path).set('Authorization', 'Bearer REPORTS').send({ status: 'Pending' }).expect(400);
+    await http.patch(path).set('Authorization', 'Bearer CHEMICALS').send({ status: 'Pending' }).expect(400);
 
     prisma.opportunity.findFirst.mockResolvedValueOnce(current);
     prisma.property.findMany.mockResolvedValueOnce([{ id: 'new-property', name: 'New Property' }]);
-    prisma.opportunity.update.mockResolvedValueOnce({ ...current, ...changes });
-    await http.patch(path).set('Authorization', 'Bearer REPORTS').send(changes).expect(200);
+    const updated = { ...current, ...changes };
+    prisma.opportunity.update.mockResolvedValueOnce(updated);
+    await http.patch(path).set('Authorization', 'Bearer CHEMICALS').send(changes).expect(200);
     expect(prisma.opportunity.update).toHaveBeenLastCalledWith(expect.objectContaining({
       where: { id: 'existing', deletedAt: null, updatedAt },
       data: { ...changes, linkedPropertyName: 'New Property', propertyId: 'new-property', approvalDate: new Date('2026-11-28'), status: 'Converted' },
     }));
+    prisma.opportunity.findFirst.mockResolvedValueOnce({ ...updated, approvalDate: new Date('2026-11-28'), creationDate: null, actualRepairDate: null });
+    const detail = await http.get('/opportunities/existing').set('Authorization', 'Bearer REPORTS').expect(200);
+    expect(detail.body).toMatchObject({ propertyName: 'New Property', assignedTechnician: 'Current Technician', approvalDate: '2026-11-28T00:00:00.000Z', status: 'Converted' });
 
     prisma.opportunity.findFirst.mockResolvedValueOnce(current);
     await http.patch(path).set('Authorization', 'Bearer CHEMICALS').send({ invoiceAmount: '0' }).expect(200);
