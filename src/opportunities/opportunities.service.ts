@@ -120,6 +120,32 @@ export class OpportunitiesService {
     if (!item) throw new NotFoundException('Opportunity not found.');
     return withOpportunityDurations(item);
   }
+  async estimateRevisions(userId: string) {
+    const where = { revisedDescription: { not: null }, opportunity: { is: { deletedAt: null } } } satisfies Prisma.OpportunityEmailReceiptWhereInput;
+    const unread = { ...where, revisionReads: { none: { userId } } };
+    const [rows, unreadCount] = await Promise.all([
+      this.prisma.opportunityEmailReceipt.findMany({
+        where, orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }], take: 30,
+        select: { id: true, estimateNumber: true, receivedAt: true, revisedDescription: true, opportunity: { select: { id: true, propertyName: true } }, revisionReads: { where: { userId }, select: { userId: true } } },
+      }),
+      this.prisma.opportunityEmailReceipt.count({ where: unread }),
+    ]);
+    return {
+      unreadCount,
+      items: rows.flatMap(row => row.opportunity && row.revisedDescription ? [{
+        id: row.id, opportunityId: row.opportunity.id, propertyName: row.opportunity.propertyName,
+        estimateNumber: row.estimateNumber, receivedAt: row.receivedAt, description: row.revisedDescription, unread: row.revisionReads.length === 0,
+      }] : []),
+    };
+  }
+  async markEstimateRevisionsRead(userId: string, receiptId?: string) {
+    const rows = await this.prisma.opportunityEmailReceipt.findMany({
+      where: { ...(receiptId ? { id: receiptId } : {}), revisedDescription: { not: null }, opportunity: { is: { deletedAt: null } }, revisionReads: { none: { userId } } },
+      select: { id: true },
+    });
+    if (rows.length) await this.prisma.opportunityEstimateRevisionRead.createMany({ data: rows.map(row => ({ receiptId: row.id, userId })), skipDuplicates: true });
+    return { markedRead: rows.length };
+  }
   pendingInvoices() {
     return this.prisma.opportunity.findMany({
       where: readyForInvoice,

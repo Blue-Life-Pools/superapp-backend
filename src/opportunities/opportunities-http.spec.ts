@@ -21,7 +21,7 @@ describe('Opportunities HTTP scope and intake', () => {
     prisma.opportunityCategory = { findMany: jest.fn().mockResolvedValue([]), create: jest.fn() };
     prisma.opportunityContractor = { findMany: jest.fn().mockResolvedValue([{ name: 'Humberto/ Motors' }]), upsert: jest.fn().mockResolvedValue({ name: 'Humberto/ Motors' }) };
     prisma.opportunitySubcategory = { count: jest.fn(), create: jest.fn() };
-    const module = await Test.createTestingModule({ controllers: [OpportunitiesController], providers: [OpportunitiesService, { provide: OpportunitiesMailEventsService, useValue: { setEnabled: async () => ({ enabled: true }) } }, { provide: OpportunitiesMailService, useValue: { status: async () => ({ provider: 'Microsoft 365', configured: true }), sync: async () => ({ created: 0 }), reviewMessages: async () => [], linkReview: async () => ({ id: 'linked' }), resolveReview: async () => ({ id: 'reviewed' }) } }, { provide: PrismaService, useValue: prisma }, { provide: ConfigService, useValue: { get: () => 'test-intake-key' } }, { provide: AuthService, useValue: { session: async (header?: string) => { const role = header?.replace('Bearer ', ''); if (!role) throw new UnauthorizedException(); return { role }; } } }, { provide: APP_GUARD, useClass: AuthGuard }] }).compile();
+    const module = await Test.createTestingModule({ controllers: [OpportunitiesController], providers: [OpportunitiesService, { provide: OpportunitiesMailEventsService, useValue: { setEnabled: async () => ({ enabled: true }) } }, { provide: OpportunitiesMailService, useValue: { status: async () => ({ provider: 'Microsoft 365', configured: true }), sync: async () => ({ created: 0 }), reviewMessages: async () => [], linkReview: async () => ({ id: 'linked' }), resolveReview: async () => ({ id: 'reviewed' }) } }, { provide: PrismaService, useValue: prisma }, { provide: ConfigService, useValue: { get: () => 'test-intake-key' } }, { provide: AuthService, useValue: { session: async (header?: string) => { const role = header?.replace('Bearer ', ''); if (!role) throw new UnauthorizedException(); return { id: role, role }; } } }, { provide: APP_GUARD, useClass: AuthGuard }] }).compile();
     app = module.createNestApplication(); app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true })); await app.init();
   });
   afterAll(async () => app.close());
@@ -52,6 +52,36 @@ describe('Opportunities HTTP scope and intake', () => {
     await request(app.getHttpServer()).get('/opportunities').expect(401);
     for (const role of ['COMMERCIAL', 'REPORTS', 'SUPER_ADMIN', 'OPERATIONS_DIRECTOR']) await request(app.getHttpServer()).get('/opportunities').set('Authorization', `Bearer ${role}`).expect(200);
     for (const role of ['QUALITY', 'HEALTH', 'CHEMICALS']) await request(app.getHttpServer()).get('/opportunities').set('Authorization', `Bearer ${role}`).expect(403);
+  });
+  it('serves revision alerts to opportunity users and saves read state per account', async () => {
+    const id = '71529ce3-8342-4410-8170-b5b6523b0539';
+    const event = { id, estimateNumber: '7400', receivedAt: new Date('2026-12-01T14:00:00Z'), revisedDescription: 'Replacement motor', opportunity: { id: 'existing', propertyName: 'Property' } };
+    const readers = new Set<string>();
+    prisma.opportunityEmailReceipt = {
+      findMany: jest.fn(async ({ where, select }) => {
+        if (where.revisionReads) return readers.has(where.revisionReads.none.userId) ? [] : [{ id }];
+        const userId = select.revisionReads.where.userId;
+        return [{ ...event, revisionReads: readers.has(userId) ? [{ userId }] : [] }];
+      }),
+      count: jest.fn(async ({ where }) => Number(!readers.has(where.revisionReads.none.userId))),
+    };
+    prisma.opportunityEstimateRevisionRead = { createMany: jest.fn(async ({ data }) => {
+      for (const row of data) readers.add(row.userId);
+      return { count: data.length };
+    }) };
+    const http = request(app.getHttpServer());
+    const path = '/opportunities/estimate-revisions';
+    await http.get(path).expect(401);
+    await http.get(path).set('Authorization', 'Bearer CHEMICALS').expect(403);
+    const forReports = await http.get(path).set('Authorization', 'Bearer REPORTS').expect(200);
+    expect(forReports.body).toMatchObject({ unreadCount: 1, items: [{ id, description: 'Replacement motor', unread: true }] });
+    await http.patch(`${path}/${id}/read`).set('Authorization', 'Bearer REPORTS').expect(200, { markedRead: 1 });
+    const after = await http.get(path).set('Authorization', 'Bearer REPORTS').expect(200);
+    expect(after.body).toMatchObject({ unreadCount: 0, items: [{ id, unread: false }] });
+    const forCommercial = await http.get(path).set('Authorization', 'Bearer COMMERCIAL').expect(200);
+    expect(forCommercial.body.unreadCount).toBe(1);
+    await http.patch(`${path}/read`).set('Authorization', 'Bearer COMMERCIAL').expect(200, { markedRead: 1 });
+    expect(readers).toEqual(new Set(['REPORTS', 'COMMERCIAL']));
   });
   it('combines free-text search with a case-insensitive property filter in history, export and map', async () => {
     const http = request(app.getHttpServer());

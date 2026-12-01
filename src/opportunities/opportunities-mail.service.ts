@@ -14,6 +14,11 @@ type MessagePage = { value: EstimateMessage[]; '@odata.nextLink'?: string };
 type EstimateAttachment = { id: string; name?: string; contentType?: string; size?: number; isInline?: boolean; contentBytes?: string; '@odata.type'?: string };
 const connectionId = 'estimates';
 const identity = (messageId: string) => ({ mailbox: opportunityMailbox, messageId });
+const descriptionKey = (value: string | null | undefined) => (value ?? '').replace(/<br\s*\/?\s*>/gi, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+const emailDescription = (fields: Prisma.JsonValue | null) => {
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return undefined;
+  return typeof fields.name === 'string' ? fields.name : undefined;
+};
 const safeError = (error: unknown) => {
   const message = error instanceof Error ? error.message : '';
   if (/Missing Microsoft integration/.test(message)) return 'Microsoft 365 credentials are not configured on the server.';
@@ -203,17 +208,35 @@ export class OpportunitiesMailService {
       const key = identity(message.id);
       if (await tx.opportunityEmailReceipt.findUnique({ where: { mailbox_messageId: key } })) return 'EXISTING';
       const { fields } = parsed;
+      const receivedAt = new Date(message.receivedDateTime);
       const propertyId = fields.propertyName ? match([fields.propertyName]) : null;
-      const candidates = fields.propertyName ? (await tx.opportunity.findMany({ where: { estimateNumber: fields.estimateNumber }, select: { id: true, propertyId: true, propertyName: true, linkedPropertyName: true, deletedAt: true } })).filter(row => this.sameProperty(row, fields.propertyName!, propertyId)) : [];
+      const candidates = fields.propertyName ? (await tx.opportunity.findMany({ where: { estimateNumber: fields.estimateNumber }, select: { id: true, propertyId: true, propertyName: true, linkedPropertyName: true, deletedAt: true, name: true } })).filter(row => this.sameProperty(row, fields.propertyName!, propertyId)) : [];
       let reason = parsed.reason;
       if (!reason && candidates.length > 1) reason = 'Several existing opportunities match this estimate and property. Review before linking.';
       const status = reason ? 'NEEDS_REVIEW' : candidates[0]?.deletedAt ? 'IGNORED_DELETED' : candidates.length === 1 ? 'LINKED' : 'IMPORTED';
       let opportunityId = candidates.length === 1 ? candidates[0].id : null;
+      let revisedDescription: string | null = null;
       if (status === 'IMPORTED') {
         const created = await tx.opportunity.create({ data: { ...normalizeOpportunity(fields), propertyName: fields.propertyName!, propertyId, source: 'MICROSOFT_365', sourceRecordId: emailIdentity(message), sourceMailbox: opportunityMailbox, receivedAt: new Date(message.receivedDateTime), sourceMetadata: { subject: message.subject || '', internetMessageId: message.internetMessageId || null } } as Prisma.OpportunityUncheckedCreateInput, select: { id: true } });
         opportunityId = created.id;
+      } else if (status === 'LINKED' && fields.name) {
+        const candidate = candidates[0];
+        const prior = await tx.opportunityEmailReceipt.findMany({
+          where: { opportunityId: candidate.id, mailbox: opportunityMailbox, estimateNumber: fields.estimateNumber, status: { in: ['IMPORTED', 'LINKED'] } },
+          orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
+          select: { receivedAt: true, parsedFields: true },
+        });
+        const incoming = descriptionKey(fields.name);
+        const previous = prior.map(receipt => emailDescription(receipt.parsedFields)).find(name => descriptionKey(name));
+        if (prior.length && prior[0].receivedAt < receivedAt && incoming && incoming !== descriptionKey(previous) && incoming !== descriptionKey(candidate.name)) {
+          const changed = await tx.opportunity.updateMany({
+            where: { id: candidate.id, deletedAt: null },
+            data: { name: fields.name },
+          });
+          if (changed.count) revisedDescription = fields.name;
+        }
       }
-      await tx.opportunityEmailReceipt.create({ data: { ...key, subject: (message.subject || '').slice(0, 1000), receivedAt: new Date(message.receivedDateTime), estimateNumber: fields.estimateNumber, propertyName: fields.propertyName || null, status, reason, parsedFields: fields, bodyText: parsed.text.slice(0, 30000), opportunityId } });
+      await tx.opportunityEmailReceipt.create({ data: { ...key, subject: (message.subject || '').slice(0, 1000), receivedAt, estimateNumber: fields.estimateNumber, propertyName: fields.propertyName || null, status, reason, parsedFields: fields, bodyText: parsed.text.slice(0, 30000), opportunityId, revisedDescription } });
       return status;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 10000 });
   }

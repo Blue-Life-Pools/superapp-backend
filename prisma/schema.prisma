@@ -175,6 +175,8 @@ model OpportunityEmailReceipt {
   reason            String?
   parsedFields      Json?
   bodyText          String?
+  revisedDescription String?
+  revisionReads     OpportunityEstimateRevisionRead[]
   opportunityId     String?
   opportunity       Opportunity? @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
   createdAt         DateTime     @default(now())
@@ -182,6 +184,16 @@ model OpportunityEmailReceipt {
   @@unique([mailbox, messageId])
   @@index([status, receivedAt])
   @@index([opportunityId])
+}
+
+model OpportunityEstimateRevisionRead {
+  receiptId String
+  userId    String
+  receipt   OpportunityEmailReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  user      AppUser                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([receiptId, userId])
+  @@index([userId])
 }
 
 model OpportunityMailNotification {
@@ -460,6 +472,7 @@ model AppUser {
   role         String
   active       Boolean      @default(true)
   sessions     AppSession[]
+  opportunityEstimateRevisionReads OpportunityEstimateRevisionRead[]
   chemicalFollowUpComments ChemicalFollowUpComment[]
   chemicalFollowUpResolutions Property[] @relation("ChemicalFollowUpResolvers")
   createdAt    DateTime     @default(now())

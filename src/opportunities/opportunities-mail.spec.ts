@@ -21,11 +21,13 @@ describe('Mailbox sync persistence and recovery', () => {
         findFirst: jest.fn(async ({ where }) => where.id ? rows.find(row => row.id === where.id && !row.deletedAt && row.source === 'MICROSOFT_365') || null : { creationDate: new Date('2026-11-13T00:00:00Z') }),
         findMany: jest.fn(async ({ where }) => rows.filter(row => typeof where.estimateNumber === 'string' ? row.estimateNumber === where.estimateNumber : where.estimateNumber.in.includes(row.estimateNumber))),
         create: jest.fn(async ({ data }) => { const row = { id: `new-${rows.length}`, ...data }; rows.push(row); return row; }),
-        updateMany: jest.fn(async ({ where, data }) => { const row = rows.find(row => row.id === where.id && !row.deletedAt && row.source === where.source && (row.name == null || row.name === '')); if (!row) return { count: 0 }; Object.assign(row, data); return { count: 1 }; }),
+        updateMany: jest.fn(async ({ where, data }) => { const row = rows.find(row => row.id === where.id && !row.deletedAt && (!where.source || row.source === where.source) && (!where.OR || row.name == null || row.name === '')); if (!row) return { count: 0 }; Object.assign(row, data); return { count: 1 }; }),
       },
       opportunityEmailReceipt: {
         findUnique: jest.fn(async ({ where }) => receipts.find(row => where.id ? row.id === where.id : row.mailbox === where.mailbox_messageId?.mailbox && row.messageId === where.mailbox_messageId?.messageId) || null),
-        findMany: jest.fn(async () => receipts.filter(row => row.status === 'NEEDS_REVIEW')),
+        findMany: jest.fn(async ({ where }) => where.opportunityId
+          ? receipts.filter(row => row.opportunityId === where.opportunityId && where.status.in.includes(row.status)).sort((a, b) => b.receivedAt.getTime() - a.receivedAt.getTime())
+          : receipts.filter(row => row.status === 'NEEDS_REVIEW')),
         create: jest.fn(async ({ data }) => { const row = { id: `receipt-${receipts.length}`, ...data }; receipts.push(row); return row; }),
         update: jest.fn(async ({ where, data }) => { const row = receipts.find(row => row.id === where.id); Object.assign(row, data); return row; }),
         updateMany: jest.fn(async ({ where, data }) => { const row = receipts.find(row => row.id === where.id && row.status === where.status); if (!row) return { count: 0 }; Object.assign(row, data); return { count: 1 }; }),
@@ -48,6 +50,35 @@ describe('Mailbox sync persistence and recovery', () => {
     rows.push({ id: 'csv', estimateNumber: '7400', propertyName: 'EXAMPLE APARTMENTS', propertyId: 'property', status: 'Converted', estimateAmount: '950.00', creationDate: '2026-11-01' });
     expect(await mail.sync('manual', 2, now)).toMatchObject({ created: 0, linked: 1 });
     expect(receipts[0]).toMatchObject({ status: 'LINKED', opportunityId: 'csv' }); expect(rows).toHaveLength(1); expect(rows[0].status).toBe('Converted'); expect(rows[0].estimateAmount).toBe('950.00');
+  });
+  it('records one alert and updates only the description on a later verified email for the same estimate and property', async () => {
+    const original = estimateMessage();
+    await mail.receiveNotification(original);
+    Object.assign(rows[0], { status: 'Accepted', estimateAmount: '999.00', invoiceNumber: 'INV-01' });
+    const revision = estimateMessage({
+      id: 'revision', receivedDateTime: '2026-11-14T03:00:00Z',
+      body: { ...original.body, content: original.body!.content!.replace('POOL: REPLACE MOTOR', 'POOL: REPLACE VARIABLE SPEED MOTOR') },
+    });
+    expect(await mail.receiveNotification(revision)).toBe('LINKED');
+    expect(rows[0]).toMatchObject({ name: expect.stringContaining('VARIABLE SPEED MOTOR'), status: 'Accepted', estimateAmount: '999.00', invoiceNumber: 'INV-01' });
+    expect(receipts[1].revisedDescription).toBe(rows[0].name);
+    expect(await mail.receiveNotification(revision)).toBe('EXISTING');
+    expect(await mail.receiveNotification({ ...original, id: 'older-copy', receivedDateTime: '2026-11-14T02:30:00Z' })).toBe('LINKED');
+    expect(await mail.receiveNotification({ ...revision, id: 'identical-new-copy', receivedDateTime: '2026-11-14T04:00:00Z' })).toBe('LINKED');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].name).toContain('VARIABLE SPEED MOTOR');
+    expect(receipts.filter(receipt => receipt.revisedDescription)).toHaveLength(1);
+  });
+  it('ignores formatting-only duplicate descriptions even after a manual edit', async () => {
+    const original = estimateMessage();
+    await mail.receiveNotification(original);
+    rows[0].name = 'Manually edited';
+    await mail.receiveNotification({
+      ...original, id: 'formatted-copy', receivedDateTime: '2026-11-14T03:00:00Z',
+      body: { ...original.body, content: original.body!.content!.replace('POOL: REPLACE MOTOR', 'Pool:  replace motor') },
+    });
+    expect(rows[0].name).toBe('Manually edited');
+    expect(receipts[1].revisedDescription).toBeNull();
   });
   it('automatically imports a summary-only notification once despite financing copy before its review button', async () => {
     const message = estimateMessage({ body: { content: 'Your estimate is ready!\n$2,842.00\nPay over time with Affirm. See if you qualify.\nExample Apartments,\nPlease review the estimate below.\nReview and approve' } });

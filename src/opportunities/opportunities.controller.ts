@@ -1,7 +1,8 @@
-import { BadRequestException, Body, Controller, Delete, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { Public, Roles } from '../auth/auth.decorators';
+import type { AuthenticatedRequest } from '../auth/auth.guard';
 import { OpportunitiesService } from './opportunities.service';
 import { OpportunitiesMailService } from './opportunities-mail.service';
 import { OpportunitiesMailEventsService } from './opportunities-mail-events.service';
@@ -12,6 +13,14 @@ import { AutomationOpportunityDto, LinkOpportunityEmailDto, OpportunityCategoryN
 export class OpportunitiesController {
   constructor(private readonly opportunities: OpportunitiesService, private readonly mail: OpportunitiesMailService, private readonly events: OpportunitiesMailEventsService) {}
   @Get() list(@Query() query: OpportunityQueryDto) { return this.opportunities.list(query); }
+  @Get('estimate-revisions')
+  estimateRevisions(@Req() request: AuthenticatedRequest) { return this.opportunities.estimateRevisions(request.appUser!.id); }
+  @Patch('estimate-revisions/read')
+  markAllEstimateRevisionsRead(@Req() request: AuthenticatedRequest) { return this.opportunities.markEstimateRevisionsRead(request.appUser!.id); }
+  @Patch('estimate-revisions/:id/read')
+  markEstimateRevisionRead(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @Req() request: AuthenticatedRequest) {
+    return this.opportunities.markEstimateRevisionsRead(request.appUser!.id, id);
+  }
   @Post('contractor-options')
   addContractor(@Body() body: OpportunityContractorNameDto) { return this.opportunities.addContractor(body.name); }
   @Get('category-catalog') categoryCatalog() { return this.opportunities.categoryCatalog(); }
