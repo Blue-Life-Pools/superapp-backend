@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsISO8601, IsNotEmpty, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
-import { OmitType, PartialType } from '@nestjs/mapped-types';
+import { OmitType, PartialType, PickType } from '@nestjs/mapped-types';
 
 export class OpportunityInputDto {
   @IsString() @IsNotEmpty() @MaxLength(500) propertyName!: string;
@@ -69,3 +69,4 @@ export class OpportunityQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100000) page = 1;
   @IsOptional() @Type(() => Number) @IsInt() @Min(10) @Max(100) limit = 25;
 }
+export class RecordedInvoiceQueryDto extends PickType(OpportunityQueryDto, ['search', 'page', 'limit'] as const) {}

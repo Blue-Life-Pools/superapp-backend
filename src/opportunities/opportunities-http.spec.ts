@@ -48,6 +48,23 @@ describe('Opportunities HTTP scope and intake', () => {
     prisma.opportunity.updateMany.mockResolvedValueOnce({ count: 0 });
     await http.patch(path).set('Authorization', 'Bearer COMMERCIAL').send(invoice).expect(409);
   });
+  it('lists and searches paginated recorded invoices for all invoicing roles', async () => {
+    const http = request(app.getHttpServer());
+    const path = '/opportunities/recorded-invoices?search=INV&limit=10&page=2';
+    await http.get(path).expect(401);
+    await http.get(path).set('Authorization', 'Bearer QUALITY').expect(403);
+    const invoice = { id: 'billed', propertyName: 'Property', estimateNumber: '7220', invoiceNumber: 'INV-101', invoiceAmount: '200', invoiceDate: null, status: 'Converted' };
+    for (const role of ['REPORTS', 'COMMERCIAL', 'CHEMICALS', 'SUPER_ADMIN', 'OPERATIONS_DIRECTOR']) {
+      prisma.opportunity.count.mockResolvedValueOnce(18);
+      prisma.opportunity.findMany.mockResolvedValueOnce([invoice]);
+      await http.get(path).set('Authorization', `Bearer ${role}`).expect(200, { items: [invoice], total: 18, page: 2, limit: 10 });
+      expect(prisma.opportunity.findMany.mock.calls.at(-1)[0]).toMatchObject({ skip: 10, take: 10, where: {
+        deletedAt: null,
+        OR: [{ invoiceNumber: { not: null } }, { invoiceAmount: { not: null } }, { invoiceDate: { not: null } }],
+        AND: [{ OR: expect.arrayContaining([{ invoiceNumber: { contains: 'INV', mode: 'insensitive' } }]) }],
+      } });
+    }
+  });
   it('allows Commercial, Reports and administrators to read the list, while rejecting unrelated areas and anonymous requests', async () => {
     await request(app.getHttpServer()).get('/opportunities').expect(401);
     for (const role of ['COMMERCIAL', 'REPORTS', 'SUPER_ADMIN', 'OPERATIONS_DIRECTOR']) await request(app.getHttpServer()).get('/opportunities').set('Authorization', `Bearer ${role}`).expect(200);

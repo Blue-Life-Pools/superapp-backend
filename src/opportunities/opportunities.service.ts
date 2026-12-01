@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
-import { AutomationOpportunityDto, OpportunityInputDto, OpportunityQueryDto, RecordOpportunityInvoiceDto, UpdateOpportunityDto } from './opportunities.dto';
+import { AutomationOpportunityDto, OpportunityInputDto, OpportunityQueryDto, RecordedInvoiceQueryDto, RecordOpportunityInvoiceDto, UpdateOpportunityDto } from './opportunities.dto';
 import { elapsedCalendarDays, buildPropertyMatches, canonicalContractorName, contractorKey, dateValue, normalizeOpportunity, opportunityFields, parseOpportunityCsv, propertyKey } from './opportunity-data';
 import { approvedOpportunityStatuses, buildApprovedOpportunityMap } from './opportunity-map';
 import { opportunitySubcategoryLinks, opportunitySubcategorySelect } from './opportunity-taxonomy';
@@ -152,6 +152,27 @@ export class OpportunitiesService {
       select: { id: true, propertyName: true, name: true, estimateNumber: true, estimateAmount: true, actualRepairDate: true, invoiceAmount: true, invoiceDate: true },
       orderBy: [{ actualRepairDate: { sort: 'asc', nulls: 'last' } }, { creationDate: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
     });
+  }
+  async recordedInvoices(query: RecordedInvoiceQueryDto) {
+    const search = query.search?.trim();
+    const where: Prisma.OpportunityWhereInput = {
+      deletedAt: null,
+      OR: [{ invoiceNumber: { not: null } }, { invoiceAmount: { not: null } }, { invoiceDate: { not: null } }],
+      ...(search ? { AND: [{ OR: ['propertyName', 'estimateNumber', 'invoiceNumber'].map(field => ({ [field]: { contains: search, mode: 'insensitive' } })) }] } : {}),
+    };
+    const total = await this.prisma.opportunity.count({ where });
+    const limit = query.limit || 25;
+    const page = Math.min(query.page || 1, Math.max(1, Math.ceil(total / limit)));
+    const items = await this.prisma.opportunity.findMany({
+      where, skip: (page - 1) * limit, take: limit,
+      select: {
+        id: true, propertyName: true, estimateNumber: true, name: true, status: true,
+        creationDate: true, approvalDate: true, actualRepairDate: true, assignedTechnician: true, estimateAmount: true,
+        invoiceNumber: true, invoiceAmount: true, invoiceDate: true,
+      },
+      orderBy: [{ invoiceDate: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }],
+    });
+    return { items, total, page, limit };
   }
   async recordInvoice(id: string, input: RecordOpportunityInvoiceDto) {
     const data = this.normalize(input) as Prisma.OpportunityUpdateManyMutationInput;

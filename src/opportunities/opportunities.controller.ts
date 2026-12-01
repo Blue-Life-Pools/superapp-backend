@@ -6,7 +6,7 @@ import type { AuthenticatedRequest } from '../auth/auth.guard';
 import { OpportunitiesService } from './opportunities.service';
 import { OpportunitiesMailService } from './opportunities-mail.service';
 import { OpportunitiesMailEventsService } from './opportunities-mail-events.service';
-import { AutomationOpportunityDto, LinkOpportunityEmailDto, OpportunityCategoryNameDto, OpportunityContractorNameDto, OpportunityInputDto, OpportunityMailSettingsDto, OpportunityQueryDto, RecordOpportunityInvoiceDto, UpdateOpportunityDto, UpdateOpportunityStatusDto, UpdateOpportunityWorkDto } from './opportunities.dto';
+import { AutomationOpportunityDto, LinkOpportunityEmailDto, OpportunityCategoryNameDto, OpportunityContractorNameDto, OpportunityInputDto, OpportunityMailSettingsDto, OpportunityQueryDto, RecordedInvoiceQueryDto, RecordOpportunityInvoiceDto, UpdateOpportunityDto, UpdateOpportunityStatusDto, UpdateOpportunityWorkDto } from './opportunities.dto';
 
 @Controller('opportunities')
 @Roles('COMMERCIAL', 'REPORTS')
@@ -32,6 +32,8 @@ export class OpportunitiesController {
   @Get('integration') integration() { return this.mail.status(); }
   @Get('approved-map') approvedMap(@Query() query: OpportunityQueryDto) { return this.opportunities.approvedMap(query); }
   @Get('pending-invoices') @Roles('COMMERCIAL', 'REPORTS', 'CHEMICALS') pendingInvoices() { return this.opportunities.pendingInvoices(); }
+  @Get('recorded-invoices') @Roles('COMMERCIAL', 'REPORTS', 'CHEMICALS')
+  recordedInvoices(@Query() query: RecordedInvoiceQueryDto) { return this.opportunities.recordedInvoices(query); }
   @Patch('mail') mailSettings(@Body() body: OpportunityMailSettingsDto) { return this.events.setEnabled(body.enabled); }
   @Post('mail/sync') mailSync() { return this.mail.sync(); }
   @Get('mail/review') mailReview() { return this.mail.reviewMessages(); }
