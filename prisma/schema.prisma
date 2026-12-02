@@ -100,6 +100,7 @@ model Opportunity {
   receivedAt           DateTime?
   sourceMetadata       Json?
   emailReceipts        OpportunityEmailReceipt[]
+  edits                OpportunityEdit[]
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
   deletedAt            DateTime?
@@ -109,6 +110,17 @@ model Opportunity {
   @@index([status])
   @@index([propertyId])
   @@index([estimateNumber])
+}
+
+model OpportunityEdit {
+  id            String      @id @default(uuid())
+  opportunityId String
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  userId        String
+  action        String
+  createdAt     DateTime    @default(now())
+
+  @@index([opportunityId, createdAt])
 }
 
 model OpportunityContractor {

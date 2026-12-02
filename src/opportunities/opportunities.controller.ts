@@ -51,23 +51,29 @@ export class OpportunitiesController {
   }
   @Post('automation') @Public() automation(@Body() body: AutomationOpportunityDto, @Headers('x-opportunities-key') key?: string) { return this.opportunities.ingest(body, key); }
   @Get(':id') detail(@Param('id') id: string) { return this.opportunities.detail(id); }
-  @Post() create(@Body() body: OpportunityInputDto) { return this.opportunities.create(body); }
+  @Post() create(@Body() body: OpportunityInputDto, @Req() request: AuthenticatedRequest) {
+    return this.opportunities.create(body, request.appUser!.id);
+  }
   @Patch(':id/invoice') @Roles('COMMERCIAL', 'REPORTS', 'CHEMICALS')
-  recordInvoice(@Param('id') id: string, @Body() body: RecordOpportunityInvoiceDto) {
-    return this.opportunities.recordInvoice(id, body);
+  recordInvoice(@Param('id') id: string, @Body() body: RecordOpportunityInvoiceDto, @Req() request: AuthenticatedRequest) {
+    return this.opportunities.recordInvoice(id, body, request.appUser!.id);
   }
   @Patch(':id/recorded-invoice') @Roles('COMMERCIAL', 'REPORTS', 'CHEMICALS')
-  updateRecordedInvoice(@Param('id') id: string, @Body() body: UpdateRecordedInvoiceDto) {
-    return this.opportunities.updateRecordedInvoice(id, body);
+  updateRecordedInvoice(@Param('id') id: string, @Body() body: UpdateRecordedInvoiceDto, @Req() request: AuthenticatedRequest) {
+    return this.opportunities.updateRecordedInvoice(id, body, request.appUser!.id);
   }
   @Patch(':id/status')
-  updateStatus(@Param('id') id: string, @Body() body: UpdateOpportunityStatusDto) {
-    return this.opportunities.update(id, { status: body.status });
+  updateStatus(@Param('id') id: string, @Body() body: UpdateOpportunityStatusDto, @Req() request: AuthenticatedRequest) {
+    return this.opportunities.update(id, { status: body.status }, request.appUser!.id);
   }
   @Patch(':id/work') @Roles('REPORTS')
-  updateWork(@Param('id') id: string, @Body() body: UpdateOpportunityWorkDto) {
-    return this.opportunities.update(id, body);
+  updateWork(@Param('id') id: string, @Body() body: UpdateOpportunityWorkDto, @Req() request: AuthenticatedRequest) {
+    return this.opportunities.update(id, body, request.appUser!.id);
   }
-  @Patch(':id') update(@Param('id') id: string, @Body() body: UpdateOpportunityDto) { return this.opportunities.update(id, body); }
-  @Delete(':id') @Roles('REPORTS', 'SUPER_ADMIN') remove(@Param('id') id: string) { return this.opportunities.remove(id); }
+  @Patch(':id') update(@Param('id') id: string, @Body() body: UpdateOpportunityDto, @Req() request: AuthenticatedRequest) {
+    return this.opportunities.update(id, body, request.appUser!.id);
+  }
+  @Delete(':id') @Roles('REPORTS', 'SUPER_ADMIN') remove(@Param('id') id: string, @Req() request: AuthenticatedRequest) {
+    return this.opportunities.remove(id, request.appUser!.id);
+  }
 }

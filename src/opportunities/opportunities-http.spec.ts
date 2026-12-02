@@ -17,6 +17,7 @@ describe('Opportunities HTTP scope and intake', () => {
     prisma = { opportunity: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]), groupBy: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue({ id: 'existing', propertyName: 'Property' }), findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 'new' }), update: jest.fn().mockResolvedValue({ id: 'existing' }), upsert: jest.fn().mockResolvedValue({ id: 'intake' }) }, property: { findMany: jest.fn().mockResolvedValue([]) } };
     prisma.opportunity.updateMany = jest.fn().mockResolvedValue({ count: 1 });
     prisma.opportunity.createMany = jest.fn().mockResolvedValue({ count: 1 });
+    prisma.opportunityEdit = { create: jest.fn().mockResolvedValue({}) };
     prisma.$transaction = jest.fn(async callback => callback(prisma));
     prisma.opportunityCategory = { findMany: jest.fn().mockResolvedValue([]), create: jest.fn() };
     prisma.opportunityContractor = { findMany: jest.fn().mockResolvedValue([{ name: 'Humberto/ Motors' }]), upsert: jest.fn().mockResolvedValue({ name: 'Humberto/ Motors' }) };
@@ -29,7 +30,7 @@ describe('Opportunities HTTP scope and intake', () => {
     const http = request(app.getHttpServer());
     const path = '/opportunities/existing/invoice';
     const invoice = { invoiceNumber: 'INV-001', invoiceAmount: '150.25', invoiceDate: '2026-11-20' };
-    const ready = { deletedAt: null, status: { equals: 'Repair Done', mode: 'insensitive' }, OR: [{ invoiceNumber: null }, { invoiceNumber: '' }] };
+    const ready = { deletedAt: null, status: { equals: 'Repair Done', mode: 'insensitive' }, OR: [{ invoiceNumber: null }, { invoiceNumber: '' }], invoiceAmount: null, invoiceDate: null };
     await http.get('/opportunities/pending-invoices').expect(401);
     await http.get('/opportunities/pending-invoices').set('Authorization', 'Bearer REPORTS').expect(200);
     await http.get('/opportunities/pending-invoices').set('Authorization', 'Bearer CHEMICALS').expect(200);
@@ -48,8 +49,11 @@ describe('Opportunities HTTP scope and intake', () => {
       where: { id: 'existing', ...ready },
       data: { ...invoice, invoiceDate: new Date('2026-11-20T00:00:00Z'), status: 'Converted' },
     });
+    expect(prisma.opportunityEdit.create).toHaveBeenLastCalledWith({ data: { opportunityId: 'existing', userId: 'CHEMICALS', action: 'RECORD_INVOICE' } });
+    const edits = prisma.opportunityEdit.create.mock.calls.length;
     prisma.opportunity.updateMany.mockResolvedValueOnce({ count: 0 });
     await http.patch(path).set('Authorization', 'Bearer COMMERCIAL').send(invoice).expect(409);
+    expect(prisma.opportunityEdit.create).toHaveBeenCalledTimes(edits);
   });
   it('lists and searches paginated recorded invoices for all invoicing roles', async () => {
     const http = request(app.getHttpServer());
@@ -83,6 +87,7 @@ describe('Opportunities HTTP scope and intake', () => {
     const updated = { ...current, ...changes };
     prisma.opportunity.update.mockResolvedValueOnce(updated);
     await http.patch(path).set('Authorization', 'Bearer CHEMICALS').send(changes).expect(200);
+    expect(prisma.opportunityEdit.create).toHaveBeenLastCalledWith({ data: { opportunityId: 'existing', userId: 'CHEMICALS', action: 'UPDATE_INVOICE' } });
     expect(prisma.opportunity.update).toHaveBeenLastCalledWith(expect.objectContaining({
       where: { id: 'existing', deletedAt: null, updatedAt },
       data: { ...changes, linkedPropertyName: 'New Property', propertyId: 'new-property', approvalDate: new Date('2026-11-28'), status: 'Converted' },
@@ -98,6 +103,27 @@ describe('Opportunities HTTP scope and intake', () => {
     await http.patch(path).set('Authorization', 'Bearer REPORTS').send({ invoiceNumber: null }).expect(400);
     prisma.opportunity.findFirst.mockResolvedValueOnce(null);
     await http.patch(path).set('Authorization', 'Bearer REPORTS').send({ invoiceNumber: 'INV-102' }).expect(404);
+  });
+  it('uses the same opportunity when editing invoice details from Opportunities and keeps the editor internal', async () => {
+    const http = request(app.getHttpServer());
+    const updatedAt = new Date('2026-12-01T12:00:00Z');
+    const previous = { id: 'existing', propertyName: 'Property', status: 'Converted', invoiceNumber: 'INV-101', invoiceAmount: null, invoiceDate: null, updatedAt };
+    const updated = { ...previous, invoiceNumber: 'INV-202', assignedTechnician: 'Ana Ruiz' };
+    prisma.opportunity.findFirst.mockResolvedValueOnce(previous);
+    prisma.opportunity.update.mockResolvedValueOnce(updated);
+    const edit = await http.patch('/opportunities/existing').set('Authorization', 'Bearer REPORTS')
+      .send({ invoiceNumber: 'INV-202', assignedTechnician: 'Ana Ruiz' }).expect(200);
+    expect(edit.body).toMatchObject({ id: previous.id, invoiceNumber: updated.invoiceNumber, assignedTechnician: updated.assignedTechnician });
+    expect(edit.body).not.toHaveProperty('userId');
+    expect(edit.body).not.toHaveProperty('edits');
+    expect(prisma.opportunity.update.mock.calls.at(-1)[0].where).toEqual({ id: previous.id, deletedAt: null, updatedAt });
+    expect(prisma.opportunityEdit.create).toHaveBeenLastCalledWith({ data: { opportunityId: previous.id, userId: 'REPORTS', action: 'UPDATE' } });
+    prisma.opportunity.count.mockResolvedValueOnce(1);
+    prisma.opportunity.findMany.mockResolvedValueOnce([updated]);
+    const recorded = await http.get('/opportunities/recorded-invoices').set('Authorization', 'Bearer CHEMICALS').expect(200);
+    expect(recorded.body.items[0]).toMatchObject({ id: previous.id, invoiceNumber: updated.invoiceNumber, assignedTechnician: updated.assignedTechnician });
+    prisma.opportunity.findFirst.mockResolvedValueOnce(updated);
+    await http.patch('/opportunities/existing').set('Authorization', 'Bearer REPORTS').send({ invoiceNumber: null }).expect(400);
   });
   it('allows Commercial, Reports and administrators to read the list, while rejecting unrelated areas and anonymous requests', async () => {
     await request(app.getHttpServer()).get('/opportunities').expect(401);

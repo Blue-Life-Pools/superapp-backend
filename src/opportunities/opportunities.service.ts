@@ -14,6 +14,8 @@ const readyForInvoice = {
   deletedAt: null,
   status: { equals: 'Repair Done', mode: 'insensitive' },
   OR: [{ invoiceNumber: null }, { invoiceNumber: '' }],
+  invoiceAmount: null,
+  invoiceDate: null,
 } satisfies Prisma.OpportunityWhereInput;
 const hasRecordedInvoice = {
   deletedAt: null,
@@ -25,6 +27,9 @@ const recordedInvoiceSelect = {
   invoiceNumber: true, invoiceAmount: true, invoiceDate: true,
 } satisfies Prisma.OpportunitySelect;
 const filterText = (value?: string) => value === missing ? null : value;
+const hasInvoiceDetails = (item: Partial<Record<typeof recordedInvoiceFields[number], unknown>>) =>
+  recordedInvoiceFields.some(field => item[field] != null && item[field] !== '');
+type OpportunityEditAction = 'CREATE' | 'UPDATE' | 'RECORD_INVOICE' | 'UPDATE_INVOICE' | 'ARCHIVE';
 const withOpportunityDurations = <T extends { creationDate: Date | null; approvalDate: Date | null; actualRepairDate: Date | null; invoiceDate: Date | null }>(item: T) => ({
   ...item,
   approvalTime: elapsedCalendarDays(item.creationDate, item.approvalDate),
@@ -36,6 +41,13 @@ const csvLabels = ['Property', 'Linked property', 'Estimate number', 'Estimate a
 @Injectable()
 export class OpportunitiesService {
   constructor(private readonly prisma: PrismaService, private readonly config: ConfigService) {}
+  private saveWithEditor<T extends { id: string }>(userId: string, action: OpportunityEditAction, save: (tx: Prisma.TransactionClient) => Promise<T>) {
+    return this.prisma.$transaction(async tx => {
+      const saved = await save(tx);
+      await tx.opportunityEdit.create({ data: { opportunityId: saved.id, userId, action } });
+      return saved;
+    });
+  }
   private normalize(input: OpportunityInputDto | UpdateOpportunityDto) {
     try { return normalizeOpportunity(input); } catch (error) { throw new BadRequestException((error as Error).message); }
   }
@@ -193,15 +205,14 @@ export class OpportunitiesService {
     });
     return { items, total, page, limit };
   }
-  async updateRecordedInvoice(id: string, input: UpdateRecordedInvoiceDto) {
+  async updateRecordedInvoice(id: string, input: UpdateRecordedInvoiceDto, userId: string) {
     const previous = await this.prisma.opportunity.findFirst({
       where: { id, ...hasRecordedInvoice },
       select: { ...recordedInvoiceSelect, updatedAt: true },
     });
     if (!previous) throw new NotFoundException('Recorded invoice not found.');
     const data = this.normalize(input);
-    const next = { ...previous, ...data };
-    if (!recordedInvoiceFields.some(field => next[field] != null)) {
+    if (!hasInvoiceDetails({ ...previous, ...data })) {
       throw new BadRequestException('Keep at least one invoice field filled in.');
     }
     if (typeof data.propertyName === 'string') {
@@ -209,11 +220,11 @@ export class OpportunitiesService {
       data.propertyId = await this.matchProperty(data);
     }
     try {
-      return await this.prisma.opportunity.update({
+      return await this.saveWithEditor(userId, 'UPDATE_INVOICE', tx => tx.opportunity.update({
         where: { id, deletedAt: null, updatedAt: previous.updatedAt },
         data: { ...data, status: 'Converted' } as Prisma.OpportunityUncheckedUpdateInput,
         select: recordedInvoiceSelect,
-      });
+      }));
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new ConflictException('This invoice was updated elsewhere. Cancel the edit and refresh before trying again.');
@@ -221,14 +232,16 @@ export class OpportunitiesService {
       throw error;
     }
   }
-  async recordInvoice(id: string, input: RecordOpportunityInvoiceDto) {
+  async recordInvoice(id: string, input: RecordOpportunityInvoiceDto, userId: string) {
     const data = this.normalize(input) as Prisma.OpportunityUpdateManyMutationInput;
-    const result = await this.prisma.opportunity.updateMany({
-      where: { id, ...readyForInvoice },
-      data: { ...data, status: 'Converted' },
+    return this.saveWithEditor(userId, 'RECORD_INVOICE', async tx => {
+      const result = await tx.opportunity.updateMany({
+        where: { id, ...readyForInvoice },
+        data: { ...data, status: 'Converted' },
+      });
+      if (!result.count) throw new ConflictException('This opportunity is no longer ready to invoice. Refresh the list.');
+      return { id };
     });
-    if (!result.count) throw new ConflictException('This opportunity is no longer ready to invoice. Refresh the list.');
-    return { id };
   }
   async approvedMap(query: OpportunityQueryDto) {
     const rows = await this.prisma.opportunity.findMany({
@@ -242,20 +255,41 @@ export class OpportunitiesService {
     const properties = await this.prisma.property.findMany({ where: { deletedAt: null }, select: { id: true, name: true } });
     return buildPropertyMatches(properties)([data.propertyName as string, data.linkedPropertyName as string]);
   }
-  async create(input: OpportunityInputDto) {
+  async create(input: OpportunityInputDto, userId: string) {
     const data = this.normalize(input);
     const subcategories = input.subcategoryIds ? { connect: await opportunitySubcategoryLinks(this.prisma, input.subcategoryIds) } : undefined;
-    const created = await this.prisma.opportunity.create({ data: { ...data, propertyId: await this.matchProperty(data), subcategories } as Prisma.OpportunityUncheckedCreateInput, select });
+    const propertyId = await this.matchProperty(data);
+    const created = await this.saveWithEditor(userId, 'CREATE', tx => tx.opportunity.create({
+      data: { ...data, propertyId, subcategories } as Prisma.OpportunityUncheckedCreateInput, select,
+    }));
     return withOpportunityDurations(created);
   }
-  async update(id: string, input: UpdateOpportunityDto) {
+  async update(id: string, input: UpdateOpportunityDto, userId: string) {
     const previous = await this.detail(id), data = this.normalize(input);
+    if (hasInvoiceDetails(previous) && !hasInvoiceDetails({ ...previous, ...data })) {
+      throw new BadRequestException('Keep at least one invoice field filled in.');
+    }
     if ('propertyName' in data || 'linkedPropertyName' in data) data.propertyId = await this.matchProperty({ ...previous, ...data });
     if (input.subcategoryIds) data.subcategories = { set: await opportunitySubcategoryLinks(this.prisma, input.subcategoryIds) };
-    const updated = await this.prisma.opportunity.update({ where: { id }, data: data as Prisma.OpportunityUncheckedUpdateInput, select });
-    return withOpportunityDurations(updated);
+    try {
+      const updated = await this.saveWithEditor(userId, 'UPDATE', tx => tx.opportunity.update({
+        where: { id, deletedAt: null, updatedAt: previous.updatedAt },
+        data: data as Prisma.OpportunityUncheckedUpdateInput, select,
+      }));
+      return withOpportunityDurations(updated);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new ConflictException('This opportunity was updated elsewhere. Refresh before trying again.');
+      }
+      throw error;
+    }
   }
-  async remove(id: string) { await this.detail(id); return this.prisma.opportunity.update({ where: { id }, data: { deletedAt: new Date() }, select: { id: true } }); }
+  async remove(id: string, userId: string) {
+    await this.detail(id);
+    return this.saveWithEditor(userId, 'ARCHIVE', tx => tx.opportunity.update({
+      where: { id, deletedAt: null }, data: { deletedAt: new Date() }, select: { id: true },
+    }));
+  }
   async importCsv(buffer: Buffer, fileName: string) {
     let rows: ReturnType<typeof parseOpportunityCsv>;
     try { rows = parseOpportunityCsv(buffer, fileName); } catch (error) { throw new BadRequestException((error as Error).message); }

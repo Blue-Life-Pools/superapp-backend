@@ -93,6 +93,7 @@ describe('Opportunities service', () => {
     prisma = { opportunity: { count: jest.fn().mockResolvedValue(2616), findMany: jest.fn().mockImplementation(async args => args.select.id ? [] : [{ status: 'Pending', propertyName: 'Test property', categories: ['Filter'], contractor: 'Blue Life', assignedTechnician: 'Jose' }]), groupBy: jest.fn().mockResolvedValue([{ status: 'Pending', _count: { _all: 638 } }, { status: 'Converted', _count: { _all: 1840 } }, { status: 'Accepted', _count: { _all: 79 } }, { status: null, _count: { _all: 2 } }]), findFirst: jest.fn(), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockImplementation(async args => args.create), create: jest.fn(), update: jest.fn(), createMany: jest.fn() }, property: { findMany: jest.fn().mockResolvedValue([{ id: 'property-id', name: 'Test property' }]) } };
     prisma.opportunityCategory = { findMany: jest.fn().mockResolvedValue([{ name: 'Plumbing' }]) };
     prisma.opportunityContractor = { findMany: jest.fn().mockResolvedValue([{ name: 'Humberto/ Motors' }, { name: 'BLUE LIFE' }]) };
+    prisma.opportunityEdit = { create: jest.fn().mockResolvedValue({}) };
     prisma.$transaction = jest.fn(async callback => callback(prisma));
     service = new OpportunitiesService(prisma, { get: () => configuredKey } as unknown as ConfigService);
   });
@@ -138,9 +139,9 @@ describe('Opportunities service', () => {
   it('updates only supplied fields so inline statuses cannot replace dates, amounts or repairs', async () => {
     prisma.opportunity.findFirst.mockResolvedValue({ id: 'id', propertyName: 'Test property', linkedPropertyName: null });
     prisma.opportunity.update.mockResolvedValue({ id: 'id', status: 'Accepted' });
-    await service.update('id', { status: 'Accepted' });
+    await service.update('id', { status: 'Accepted' }, 'user');
     expect(prisma.opportunity.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'Accepted' } }));
-    await service.remove('id'); expect(prisma.opportunity.update.mock.calls[1][0].data.deletedAt).toBeInstanceOf(Date);
+    await service.remove('id', 'user'); expect(prisma.opportunity.update.mock.calls[1][0].data.deletedAt).toBeInstanceOf(Date);
   });
   it('exports all matching rows and the PO column without a page limit', async () => {
     prisma.opportunity.findMany.mockResolvedValue([{ ...normalizeOpportunity(Object.fromEntries(opportunityFields.map((field, index) => [field, sourceRow[index]]))), id: 'id', purchaseOrder: '0007-A', approvalDate: new Date('2026-11-14T00:00:00Z'), actualRepairDate: new Date('2026-11-17T00:00:00Z'), invoiceDate: new Date('2026-11-19T00:00:00Z'), invoiceTime: '99', subcategories: [{ category: { name: 'Additional category' } }] }]);
