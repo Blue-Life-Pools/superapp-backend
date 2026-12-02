@@ -34,6 +34,10 @@ export class OpportunitiesController {
   @Get('pending-invoices') @Roles('COMMERCIAL', 'REPORTS', 'CHEMICALS') pendingInvoices() { return this.opportunities.pendingInvoices(); }
   @Get('recorded-invoices') @Roles('COMMERCIAL', 'REPORTS', 'CHEMICALS')
   recordedInvoices(@Query() query: RecordedInvoiceQueryDto) { return this.opportunities.recordedInvoices(query); }
+  @Get('recorded-invoices/export') @Roles('COMMERCIAL', 'REPORTS', 'CHEMICALS')
+  exportRecordedInvoices(@Query() query: RecordedInvoiceQueryDto) {
+    return this.opportunities.recordedInvoicesForExport(query.search);
+  }
   @Patch('mail') mailSettings(@Body() body: OpportunityMailSettingsDto) { return this.events.setEnabled(body.enabled); }
   @Post('mail/sync') mailSync() { return this.mail.sync(); }
   @Get('mail/review') mailReview() { return this.mail.reviewMessages(); }

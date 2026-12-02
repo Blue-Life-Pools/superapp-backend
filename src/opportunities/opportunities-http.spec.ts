@@ -104,6 +104,23 @@ describe('Opportunities HTTP scope and intake', () => {
     prisma.opportunity.findFirst.mockResolvedValueOnce(null);
     await http.patch(path).set('Authorization', 'Bearer REPORTS').send({ invoiceNumber: 'INV-102' }).expect(404);
   });
+  it('exports recorded invoices with the same filters and without pagination', async () => {
+    const http = request(app.getHttpServer());
+    const path = '/opportunities/recorded-invoices/export?search=INV&page=2&limit=10';
+    await http.get(path).expect(401);
+    await http.get(path).set('Authorization', 'Bearer QUALITY').expect(403);
+    const rows = Array.from({ length: 12 }, (_, index) => ({ id: String(index), invoiceNumber: `INV-${index}` }));
+    prisma.opportunity.findMany.mockResolvedValueOnce(rows);
+    await http.get(path).set('Authorization', 'Bearer CHEMICALS').expect(200, rows);
+    const query = prisma.opportunity.findMany.mock.calls.at(-1)[0];
+    expect(query.take).toBeUndefined();
+    expect(query.skip).toBeUndefined();
+    expect(query.where).toMatchObject({
+      deletedAt: null,
+      OR: [{ invoiceNumber: { not: null } }, { invoiceAmount: { not: null } }, { invoiceDate: { not: null } }],
+      AND: [{ OR: expect.arrayContaining([{ invoiceNumber: { contains: 'INV', mode: 'insensitive' } }]) }],
+    });
+  });
   it('uses the same opportunity when editing invoice details from Opportunities and keeps the editor internal', async () => {
     const http = request(app.getHttpServer());
     const updatedAt = new Date('2026-12-01T12:00:00Z');

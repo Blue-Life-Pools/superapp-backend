@@ -26,6 +26,14 @@ const recordedInvoiceSelect = {
   creationDate: true, approvalDate: true, actualRepairDate: true, assignedTechnician: true, estimateAmount: true,
   invoiceNumber: true, invoiceAmount: true, invoiceDate: true,
 } satisfies Prisma.OpportunitySelect;
+const recordedInvoiceOrder = [{ invoiceDate: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }] satisfies Prisma.OpportunityOrderByWithRelationInput[];
+function recordedInvoiceWhere(search?: string): Prisma.OpportunityWhereInput {
+  const term = search?.trim();
+  return {
+    ...hasRecordedInvoice,
+    ...(term ? { AND: [{ OR: ['propertyName', 'estimateNumber', 'invoiceNumber'].map(field => ({ [field]: { contains: term, mode: 'insensitive' } })) }] } : {}),
+  };
+}
 const filterText = (value?: string) => value === missing ? null : value;
 const hasInvoiceDetails = (item: Partial<Record<typeof recordedInvoiceFields[number], unknown>>) =>
   recordedInvoiceFields.some(field => item[field] != null && item[field] !== '');
@@ -190,20 +198,21 @@ export class OpportunitiesService {
     });
   }
   async recordedInvoices(query: RecordedInvoiceQueryDto) {
-    const search = query.search?.trim();
-    const where: Prisma.OpportunityWhereInput = {
-      ...hasRecordedInvoice,
-      ...(search ? { AND: [{ OR: ['propertyName', 'estimateNumber', 'invoiceNumber'].map(field => ({ [field]: { contains: search, mode: 'insensitive' } })) }] } : {}),
-    };
+    const where = recordedInvoiceWhere(query.search);
     const total = await this.prisma.opportunity.count({ where });
     const limit = query.limit || 25;
     const page = Math.min(query.page || 1, Math.max(1, Math.ceil(total / limit)));
     const items = await this.prisma.opportunity.findMany({
       where, skip: (page - 1) * limit, take: limit,
       select: recordedInvoiceSelect,
-      orderBy: [{ invoiceDate: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }],
+      orderBy: recordedInvoiceOrder,
     });
     return { items, total, page, limit };
+  }
+  recordedInvoicesForExport(search?: string) {
+    return this.prisma.opportunity.findMany({
+      where: recordedInvoiceWhere(search), select: recordedInvoiceSelect, orderBy: recordedInvoiceOrder,
+    });
   }
   async updateRecordedInvoice(id: string, input: UpdateRecordedInvoiceDto, userId: string) {
     const previous = await this.prisma.opportunity.findFirst({
