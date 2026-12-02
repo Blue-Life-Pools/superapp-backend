@@ -173,7 +173,7 @@ export class OpportunitiesService {
   pendingInvoices() {
     return this.prisma.opportunity.findMany({
       where: readyForInvoice,
-      select: { id: true, propertyName: true, name: true, estimateNumber: true, estimateAmount: true, actualRepairDate: true, invoiceAmount: true, invoiceDate: true },
+      select: recordedInvoiceSelect,
       orderBy: [{ actualRepairDate: { sort: 'asc', nulls: 'last' } }, { creationDate: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
     });
   }

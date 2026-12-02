@@ -34,6 +34,9 @@ describe('Opportunities HTTP scope and intake', () => {
     await http.get('/opportunities/pending-invoices').set('Authorization', 'Bearer REPORTS').expect(200);
     await http.get('/opportunities/pending-invoices').set('Authorization', 'Bearer CHEMICALS').expect(200);
     expect(prisma.opportunity.findMany.mock.calls.at(-1)[0].where).toEqual(ready);
+    expect(prisma.opportunity.findMany.mock.calls.at(-1)[0].select).toMatchObject({
+      status: true, creationDate: true, approvalDate: true, assignedTechnician: true, invoiceNumber: true,
+    });
     await http.patch(path).set('Authorization', 'Bearer REPORTS').send(invoice).expect(200, { id: 'existing' });
     await http.patch(path).set('Authorization', 'Bearer COMMERCIAL').send({ ...invoice, invoiceDate: '2026-11-31' }).expect(400);
     await http.patch(path).set('Authorization', 'Bearer COMMERCIAL').send(invoice).expect(200, { id: 'existing' });
