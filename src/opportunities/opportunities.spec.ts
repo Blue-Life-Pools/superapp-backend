@@ -152,3 +152,12 @@ it('validates intake DTOs, pagination and scope without adding a new broad user 
   expect((await validate(plainToInstance(OpportunityQueryDto, { page: '-1', sort: 'arbitrary SQL' }))).length).toBeGreaterThan(0);
   expect(allowedAreas('COMMERCIAL')).toContain('opportunities'); expect(allowedAreas('SUPER_ADMIN')).toContain('opportunities'); expect(allowedAreas('OPERATIONS_DIRECTOR')).toContain('opportunities'); expect(allowedAreas('QUALITY')).not.toContain('opportunities');
 });
+
+it('advertises the Invoicing area to roles with invoice access', () => {
+  for (const role of ['CHEMICALS', 'COMMERCIAL', 'REPORTS', 'OPERATIONS_DIRECTOR', 'SUPER_ADMIN'] as const) {
+    expect(allowedAreas(role)).toContain('invoicing');
+  }
+  for (const role of ['HEALTH', 'QUALITY'] as const) {
+    expect(allowedAreas(role)).not.toContain('invoicing');
+  }
+});
