@@ -12,6 +12,8 @@ import { productKey, unitKey } from './consumption-products';
 
 const propertySelect = { id: true, name: true, code: true, lifecycleStatus: true, updatedAt: true, waterBodies: true, chemicalFollowUpResolvedAt: true, chemicalFollowUpResolution: true } as const;
 const nameKey = (name: string) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const totalChemicalCost = (chemicals: ReadonlyArray<{ cost: number }>) => chemicals.reduce((sum, chemical) => sum + chemical.cost, 0);
+const chemicalCostPercent = (totalCost: number, monthlyFee: number | null) => monthlyFee && monthlyFee > 0 ? totalCost / monthlyFee * 100 : null;
 
 function technicianCoverage(chemicals: ConsumptionChemicalDto[]) {
   const coverage = new Map<string, { quantity: number; assigned: number }>();
@@ -84,6 +86,28 @@ export class ChemicalConsumptionService {
       }
     }
     combined.sort((a, b) => b.month.localeCompare(a.month) || a.propertyId.localeCompare(b.propertyId));
+    const presentedPeriods = combined.map((period) => this.present(period, history.get(period.propertyId)));
+    const overconsumptionMonthCounts = new Map<string, number>();
+    for (const period of presentedPeriods) {
+      if (period.sourceName && (period.costPercent ?? 0) > 20) {
+        overconsumptionMonthCounts.set(period.propertyId, (overconsumptionMonthCounts.get(period.propertyId) ?? 0) + 1);
+      }
+    }
+    if (!allMonths && overconsumptionMonthCounts.size > 0) {
+      const otherPeriods = await this.prisma.chemicalConsumptionPeriod.findMany({
+        where: { month: { not: month }, propertyId: { in: [...overconsumptionMonthCounts.keys()] }, monthlyFee: { gt: 0 } },
+        select: { propertyId: true, month: true, sourceName: true, chemicals: true, monthlyFee: true },
+      });
+      for (const period of otherPeriods) {
+        const archived = history.get(period.propertyId);
+        const chemicals = period.sourceName
+          ? period.chemicals as unknown as ConsumptionChemicalDto[]
+          : archived && historicalChemicals(archived, period.month);
+        if (chemicals && (chemicalCostPercent(totalChemicalCost(chemicals), Number(period.monthlyFee)) ?? 0) > 20) {
+          overconsumptionMonthCounts.set(period.propertyId, overconsumptionMonthCounts.get(period.propertyId)! + 1);
+        }
+      }
+    }
     const recurring = new Map<string, { propertyId: string; propertyName: string; entries: Array<{ month: string; chemicalName: string; unit: string; quantity: number; threshold: number; excessPercent: number }> }>();
     for (const period of allPeriods) {
       const presented = this.present(period, history.get(period.propertyId));
@@ -102,7 +126,7 @@ export class ChemicalConsumptionService {
     const followUpModel = (this.prisma as any).chemicalFollowUpComment;
     const followUps = followUpModel?.groupBy ? await followUpModel.groupBy({ by: ['propertyId'], _count: { _all: true } }) : [];
     const followUpCounts = Object.fromEntries(followUps.map((item) => [item.propertyId, item._count._all]));
-    return { properties, periods: combined.map((period) => this.present(period, history.get(period.propertyId))), recurringOverconsumption: recurringOverconsumption.map((item) => ({ ...item, followUpCount: followUpCounts[item.propertyId] || 0 })), followUpCounts, history: { year: 2025, matchedProperties: history.size, unmatchedProperties: properties.length - history.size, preliminary: true } };
+    return { properties, periods: presentedPeriods, overconsumptionMonthCounts: Object.fromEntries(overconsumptionMonthCounts), recurringOverconsumption: recurringOverconsumption.map((item) => ({ ...item, followUpCount: followUpCounts[item.propertyId] || 0 })), followUpCounts, history: { year: 2025, matchedProperties: history.size, unmatchedProperties: properties.length - history.size, preliminary: true } };
   }
 
   async listFollowUp(propertyId: string) {
@@ -139,7 +163,7 @@ export class ChemicalConsumptionService {
   private present(period: any, history?: HistoryProperty) {
     const chemicals = period.chemicals as ConsumptionChemicalDto[];
     const references = period.references as ConsumptionReferenceDto[];
-    const totalCost = chemicals.reduce((sum, chemical) => sum + chemical.cost, 0);
+    const totalCost = totalChemicalCost(chemicals);
     const monthlyFee = period.monthlyFee === null ? null : Number(period.monthlyFee);
     const allocation = allocateConsumption(period.property.waterBodies, monthlyFee, totalCost);
     const alerts = chemicals.map((chemical) => {
@@ -156,7 +180,7 @@ export class ChemicalConsumptionService {
       const chemicalCost = Math.round(assigned.reduce((sum, item) => sum + item.cost, 0) * 100) / 100;
       return { ...body, chemicals: assigned, chemicalCost, costPercent: body.monthlyFee && body.monthlyFee > 0 ? chemicalCost / body.monthlyFee * 100 : null };
     });
-    return { ...period, property: undefined, monthlyFee, totalCost: Math.round(totalCost * 100) / 100, costPercent: monthlyFee && monthlyFee > 0 ? totalCost / monthlyFee * 100 : null, budget, overBudget: budget !== null && totalCost > budget, chemicals: alerts, allocation: { ...allocation, bodies: allocatedBodies } };
+    return { ...period, property: undefined, monthlyFee, totalCost: Math.round(totalCost * 100) / 100, costPercent: chemicalCostPercent(totalCost, monthlyFee), budget, overBudget: budget !== null && totalCost > budget, chemicals: alerts, allocation: { ...allocation, bodies: allocatedBodies } };
   }
   async preview(data: ConsumptionImportDto) {
     this.validMonth(data.month);

@@ -50,8 +50,13 @@ describe('Home consumption history periods', () => {
       property: { findMany: jest.fn().mockResolvedValue([property]) },
       chemicalConsumptionHistory: { findMany: jest.fn().mockResolvedValue(history) },
       chemicalConsumptionPeriod: { findMany: jest.fn().mockImplementation(async ({ where }) => periods.filter((row) => {
-        const matchesMonth = !where.month || (typeof where.month === 'string' ? row.month === where.month : row.month.startsWith(where.month.startsWith));
-        return matchesMonth && (!where.sourceName || row.sourceName !== null);
+        const month = where.month;
+        if (typeof month === 'string' && row.month !== month) return false;
+        if (typeof month === 'object' && month.startsWith && !row.month.startsWith(month.startsWith)) return false;
+        if (typeof month === 'object' && month.not === row.month) return false;
+        if (where.propertyId && !where.propertyId.in.includes(row.propertyId)) return false;
+        if (where.monthlyFee && (row.monthlyFee ?? 0) <= where.monthlyFee.gt) return false;
+        return !where.sourceName || row.sourceName !== null;
       })) },
     };
     return { prisma, service: new ChemicalConsumptionService(prisma as unknown as PrismaService) };
@@ -87,6 +92,24 @@ describe('Home consumption history periods', () => {
     expect(october.chemicals[0].quantity).toBe(3);
     expect(october.monthlyFee).toBe(100);
     expect(new Set(result.periods.map((row) => `${row.propertyId}|${row.month}`)).size).toBe(result.periods.length);
+  });
+
+  it('counts months above 20% of a positive fee across the full history for a monthly alert', async () => {
+    const archive = [{ code: property.code, name: property.name, chemicals: [{ name: 'Liquid Chlorine', unit: 'gal', months: [[8, 10, 30, false], [9, 10, 30, false], [10, 10, 30, false]] }], factors: [] }];
+    const { service } = setup([
+      { ...period('2026-11'), monthlyFee: 100 },
+      { ...period('2026-09'), monthlyFee: 120 },
+      { ...period('2026-08'), monthlyFee: 0 },
+      period('2026-07'),
+      { ...period('2026-06', 12, 10, null), monthlyFee: 100 },
+      { ...period('2025-10', 0, 10, null), chemicals: [], monthlyFee: 100 },
+      { ...period('2025-09'), monthlyFee: 120 },
+      { ...period('2024-07'), monthlyFee: 100 },
+    ], archive);
+
+    expect((await service.list('2026-11')).overconsumptionMonthCounts).toEqual({ [property.id]: 3 });
+    expect((await service.list('all')).overconsumptionMonthCounts).toEqual({ [property.id]: 3 });
+    expect((await service.list('2026-09')).overconsumptionMonthCounts).toEqual({});
   });
 
   it('rejects invalid filters and does not permit importing into all months', async () => {
