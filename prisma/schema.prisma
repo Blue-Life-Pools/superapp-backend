@@ -83,6 +83,7 @@ model Opportunity {
   requestedBy          String?
   approvalDate         DateTime? @db.Date
   approvedBy           String?
+  purchaseOrder        String?
   estimatedRepairDate  DateTime? @db.Date
   inSkimmer            Boolean?
   assignedTechnician   String?

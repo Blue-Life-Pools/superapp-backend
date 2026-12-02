@@ -224,7 +224,7 @@ describe('Opportunities HTTP scope and intake', () => {
     await http.post('/opportunities').set('Authorization', authorization).send({ propertyName: 'Property' }).expect(201);
     await http.patch('/opportunities/existing').set('Authorization', authorization).send({ status: 'Accepted', invoiceNumber: 'INV-001' }).expect(200);
     expect(prisma.opportunity.update.mock.calls.at(-1)[0].data).toEqual({ status: 'Accepted', invoiceNumber: 'INV-001' });
-    const file = Buffer.from(exported.text + '\r\n' + ['Property', ...Array<string>(21).fill('')].join(','));
+    const file = Buffer.from(exported.text + '\r\n' + ['Property', ...Array<string>(22).fill('')].join(','));
     await http.post('/opportunities/import').set('Authorization', authorization).attach('file', file, 'source.csv').expect(201);
     await http.get('/opportunities/integration').set('Authorization', authorization).expect(200);
     await http.patch('/opportunities/mail').set('Authorization', authorization).send({ enabled: true }).expect(200);
@@ -232,6 +232,17 @@ describe('Opportunities HTTP scope and intake', () => {
     await http.get('/opportunities/mail/review').set('Authorization', authorization).expect(200);
     await http.post('/opportunities/mail/review/message/link').set('Authorization', authorization).send({ opportunityId: 'existing' }).expect(201);
     await http.post('/opportunities/mail/review/message').set('Authorization', authorization).send({ propertyName: 'Property' }).expect(201);
+  });
+  it('lets Reports save or clear a PO code through the work editor', async () => {
+    const http = request(app.getHttpServer());
+    const path = '/opportunities/existing/work';
+    const authorization = 'Bearer REPORTS';
+    prisma.opportunity.update.mockResolvedValueOnce({ id: 'existing', purchaseOrder: '0007-A' });
+    const updated = await http.patch(path).set('Authorization', authorization).send({ purchaseOrder: ' 0007-A ' }).expect(200);
+    expect(updated.body.purchaseOrder).toBe('0007-A');
+    expect(prisma.opportunity.update.mock.calls.at(-1)[0].data).toEqual({ purchaseOrder: '0007-A' });
+    await http.patch(path).set('Authorization', authorization).send({ purchaseOrder: null }).expect(200);
+    expect(prisma.opportunity.update.mock.calls.at(-1)[0].data).toEqual({ purchaseOrder: null });
   });
   it('lets Reports update the status without accepting changes to other fields', async () => {
     const http = request(app.getHttpServer());

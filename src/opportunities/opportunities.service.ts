@@ -8,7 +8,7 @@ import { elapsedCalendarDays, buildPropertyMatches, canonicalContractorName, con
 import { approvedOpportunityStatuses, buildApprovedOpportunityMap } from './opportunity-map';
 import { opportunitySubcategoryLinks, opportunitySubcategorySelect } from './opportunity-taxonomy';
 
-const select = { id: true, propertyId: true, propertyName: true, linkedPropertyName: true, estimateNumber: true, estimateAmount: true, status: true, categories: true, subcategories: { select: opportunitySubcategorySelect, orderBy: [{ category: { nameKey: 'asc' } }, { nameKey: 'asc' }] }, contractor: true, name: true, creationDate: true, requestedBy: true, approvalDate: true, approvedBy: true, estimatedRepairDate: true, inSkimmer: true, assignedTechnician: true, actualRepairDate: true, invoiceNumber: true, invoiceAmount: true, invoiceDate: true, invoiceTime: true, source: true, sourceMailbox: true, receivedAt: true, updatedAt: true } satisfies Prisma.OpportunitySelect;
+const select = { id: true, propertyId: true, propertyName: true, linkedPropertyName: true, estimateNumber: true, estimateAmount: true, status: true, categories: true, subcategories: { select: opportunitySubcategorySelect, orderBy: [{ category: { nameKey: 'asc' } }, { nameKey: 'asc' }] }, contractor: true, name: true, creationDate: true, requestedBy: true, approvalDate: true, approvedBy: true, purchaseOrder: true, estimatedRepairDate: true, inSkimmer: true, assignedTechnician: true, actualRepairDate: true, invoiceNumber: true, invoiceAmount: true, invoiceDate: true, invoiceTime: true, source: true, sourceMailbox: true, receivedAt: true, updatedAt: true } satisfies Prisma.OpportunitySelect;
 const missing = '__NOT_RECORDED__';
 const readyForInvoice = {
   deletedAt: null,
@@ -31,7 +31,7 @@ const withOpportunityDurations = <T extends { creationDate: Date | null; approva
   repairTime: elapsedCalendarDays(item.approvalDate, item.actualRepairDate),
   invoiceTime: elapsedCalendarDays(item.actualRepairDate, item.invoiceDate),
 });
-const csvLabels = ['Property', 'Linked property', 'Estimate number', 'Estimate amount', 'Status', 'Categories', 'Contractor', 'Opportunity name', 'Created / received date', 'Requested by', 'Approval date', 'Approved by', 'Estimated repair date', 'Skimmer', 'Assigned technician', 'Actual repair date', 'Invoice number', 'Invoice amount', 'Invoice date', 'Time to approve', 'Time to repair', 'Time to invoice'];
+const csvLabels = ['Property', 'Linked property', 'Estimate number', 'Estimate amount', 'Status', 'Categories', 'Contractor', 'Opportunity name', 'Created / received date', 'Requested by', 'Approval date', 'Approved by', 'Estimated repair date', 'Skimmer', 'Assigned technician', 'Actual repair date', 'Invoice number', 'Invoice amount', 'Invoice date', 'Time to approve', 'Time to repair', 'Time to invoice', 'PO'];
 
 @Injectable()
 export class OpportunitiesService {

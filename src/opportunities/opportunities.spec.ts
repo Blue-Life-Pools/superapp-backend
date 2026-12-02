@@ -9,7 +9,7 @@ import { allowedAreas } from '../auth/auth.constants';
 
 const headers = ['Title', 'Link Propiedad', 'N�mero Estimado', 'Valor estimado Bluelife', 'Estatus', 'Categorizaci�n', 'CONTRACTOR', 'Oportunity Name', 'Fecha de Creaci�n', 'Solicitado por', 'Fecha Aprobaci�n', 'Aprobado Por', 'Fecha de Reparaci�n Estimada', 'Skimmer', 'Tech Asignado', 'Fecha de Reparaci�n Real', '%23 Invoice', 'Valor de Invoice ', 'Fecha Invoice', 'Tiempo en ser aprobado', 'Tiempo en ser reparado', 'Tiempo en ser facturado'];
 const sourceRow = ['Test property', 'Test property', '7108', '1,250.50', 'Pending', 'Filter,Plumbing', 'Blue Life', 'First line<br>Second line', '11/13/2026', 'Operations', '', '', '', 'False', '', '', '', '1.610', '', '0', '', ''];
-const csv = (rows: string[][]) => Buffer.from([headers, ...rows].map(row => row.map(cell => `"${cell.replaceAll('"', '""')}"`).join(',')).join('\r\n'));
+const csv = (rows: string[][], columns = headers) => Buffer.from([columns, ...rows].map(row => row.map(cell => `"${cell.replaceAll('"', '""')}"`).join(',')).join('\r\n'));
 
 describe('Opportunity source data', () => {
   it.each([
@@ -22,7 +22,7 @@ describe('Opportunity source data', () => {
   ])('calculates calendar days from %s to %s', (created, approved, expected) => {
     expect(elapsedCalendarDays(dateValue(created), dateValue(approved))).toBe(expected);
   });
-  it('preserves all 22 fields, blanks, zero values, categories and original source text', () => {
+  it('preserves legacy fields, blanks, zero values, categories and original source text', () => {
     const [row] = parseOpportunityCsv(csv([sourceRow]), 'source.csv');
     expect(opportunityFields.every(field => field in row)).toBe(true);
     expect(row).toMatchObject({ propertyName: 'Test property', estimateAmount: '1250.50', invoiceAmount: '1610', name: 'First line<br>Second line', inSkimmer: false, approvalDate: null, approvalTime: '0', categories: ['Filter', 'Plumbing'] });
@@ -30,6 +30,12 @@ describe('Opportunity source data', () => {
     expect(row.creationDate).toEqual(new Date('2026-11-13T00:00:00.000Z'));
     const blank = [...sourceRow]; blank[2] = ''; blank[3] = ''; blank[8] = ''; blank[13] = '';
     expect(parseOpportunityCsv(csv([blank]), 'source.csv')[0]).toMatchObject({ estimateNumber: null, estimateAmount: null, creationDate: null, inSkimmer: null });
+  });
+  it('accepts an optional PO column without changing the legacy source identity', () => {
+    const [legacy] = parseOpportunityCsv(csv([sourceRow]), 'legacy.csv');
+    const [withPo] = parseOpportunityCsv(csv([[...sourceRow, ' 0007-A ']], [...headers, 'PO']), 'with-po.csv');
+    expect(legacy).toMatchObject({ purchaseOrder: null });
+    expect(withPo).toMatchObject({ purchaseOrder: '0007-A', sourceRecordId: legacy.sourceRecordId });
   });
   it('retains repeated estimate numbers and even identical rows as separate source records', () => {
     const another = [...sourceRow]; another[7] = 'Another job';
@@ -136,12 +142,12 @@ describe('Opportunities service', () => {
     expect(prisma.opportunity.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'Accepted' } }));
     await service.remove('id'); expect(prisma.opportunity.update.mock.calls[1][0].data.deletedAt).toBeInstanceOf(Date);
   });
-  it('exports all matching rows and all 22 columns without a page limit', async () => {
-    prisma.opportunity.findMany.mockResolvedValue([{ ...normalizeOpportunity(Object.fromEntries(opportunityFields.map((field, index) => [field, sourceRow[index]]))), id: 'id', approvalDate: new Date('2026-11-14T00:00:00Z'), actualRepairDate: new Date('2026-11-17T00:00:00Z'), invoiceDate: new Date('2026-11-19T00:00:00Z'), invoiceTime: '99', subcategories: [{ category: { name: 'Additional category' } }] }]);
+  it('exports all matching rows and the PO column without a page limit', async () => {
+    prisma.opportunity.findMany.mockResolvedValue([{ ...normalizeOpportunity(Object.fromEntries(opportunityFields.map((field, index) => [field, sourceRow[index]]))), id: 'id', purchaseOrder: '0007-A', approvalDate: new Date('2026-11-14T00:00:00Z'), actualRepairDate: new Date('2026-11-17T00:00:00Z'), invoiceDate: new Date('2026-11-19T00:00:00Z'), invoiceTime: '99', subcategories: [{ category: { name: 'Additional category' } }] }]);
     const result = await service.exportCsv(Object.assign(new OpportunityQueryDto(), { page: 88, limit: 25 }));
     expect(result).toContain('"Created / received date"'); expect(result).toContain('"1250.50"'); expect(result).toContain('"2026-11-13"');
     expect(result).toContain('Additional category');
-    expect(parseOpportunityCsv(Buffer.from(result), 'export.csv')[0]).toMatchObject({ approvalTime: '1', repairTime: '3', invoiceTime: '2' });
+    expect(parseOpportunityCsv(Buffer.from(result), 'export.csv')[0]).toMatchObject({ approvalTime: '1', repairTime: '3', invoiceTime: '2', purchaseOrder: '0007-A' });
     expect(prisma.opportunity.findMany.mock.calls[0][0].take).toBeUndefined(); expect(prisma.opportunity.findMany.mock.calls[0][0].skip).toBeUndefined();
   });
   it('fails closed without an intake key and rejects wrong keys or a different mailbox', async () => {

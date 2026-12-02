@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { parse } from 'csv-parse/sync';
 
-export const opportunityFields = ['propertyName', 'linkedPropertyName', 'estimateNumber', 'estimateAmount', 'status', 'categories', 'contractor', 'name', 'creationDate', 'requestedBy', 'approvalDate', 'approvedBy', 'estimatedRepairDate', 'inSkimmer', 'assignedTechnician', 'actualRepairDate', 'invoiceNumber', 'invoiceAmount', 'invoiceDate', 'approvalTime', 'repairTime', 'invoiceTime'] as const;
+const legacyCsvFields = ['propertyName', 'linkedPropertyName', 'estimateNumber', 'estimateAmount', 'status', 'categories', 'contractor', 'name', 'creationDate', 'requestedBy', 'approvalDate', 'approvedBy', 'estimatedRepairDate', 'inSkimmer', 'assignedTechnician', 'actualRepairDate', 'invoiceNumber', 'invoiceAmount', 'invoiceDate', 'approvalTime', 'repairTime', 'invoiceTime'] as const;
+export const opportunityFields = [...legacyCsvFields, 'purchaseOrder'] as const;
 export type OpportunityField = typeof opportunityFields[number];
 export const dateFields = ['creationDate', 'approvalDate', 'estimatedRepairDate', 'actualRepairDate', 'invoiceDate'] as const;
 const csvNames = [
@@ -81,6 +82,10 @@ export function normalizeOpportunity(input: Partial<Record<OpportunityField, unk
       result[field] = requester ? requesterDepartments.get(propertyKey(requester)) ?? requester : null;
     } else if (field === 'assignedTechnician') {
       result[field] = opportunityTechnicians(text(value)).join(opportunityTechnicianSeparator) || null;
+    } else if (field === 'purchaseOrder') {
+      const code = text(value);
+      if (code && code.length > 120) throw new Error('PO must be 120 characters or fewer.');
+      result[field] = code;
     } else if (field === 'inSkimmer') {
       if (value === null || value === '') result[field] = null;
       else if (value === true || String(value).toLowerCase() === 'true') result[field] = true;
@@ -97,13 +102,15 @@ export function parseOpportunityCsv(buffer: Buffer, fileName: string) {
   const headers = rows.shift();
   if (!headers) throw new Error('The CSV is empty.');
   const indexes = csvNames.map((aliases) => headers.findIndex((header) => aliases.some((name) => headerKey(name) === headerKey(header))));
+  const purchaseOrderIndex = headers.findIndex(header => ['po', 'po number', 'purchase order'].includes(headerKey(header)));
   if (indexes.some((index) => index < 0)) throw new Error(`The CSV is missing columns: ${indexes.flatMap((index, field) => index < 0 ? csvNames[field][csvNames[field].length - 1] : []).join(', ')}.`);
   if (rows.length > 10000) throw new Error('Import no more than 10,000 rows at a time.');
   const seen = new Map<string, number>();
   return rows.map((row, rowIndex) => {
     try {
-      const sourceValues = opportunityFields.map((_, index) => row[indexes[index]].trim());
-      const input = Object.fromEntries(opportunityFields.map((field, index) => [field, sourceValues[index]]));
+      const sourceValues = indexes.map(index => row[index].trim());
+      const input = Object.fromEntries(legacyCsvFields.map((field, index) => [field, sourceValues[index]]));
+      input.purchaseOrder = purchaseOrderIndex < 0 ? '' : row[purchaseOrderIndex];
       const data = normalizeOpportunity(input);
       const hash = createHash('sha256').update(JSON.stringify(sourceValues)).digest('hex');
       const occurrence = (seen.get(hash) || 0) + 1; seen.set(hash, occurrence);
