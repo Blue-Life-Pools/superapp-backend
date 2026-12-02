@@ -120,11 +120,11 @@ describe('Opportunities service', () => {
     await service.remove('id'); expect(prisma.opportunity.update.mock.calls[1][0].data.deletedAt).toBeInstanceOf(Date);
   });
   it('exports all matching rows and all 22 columns without a page limit', async () => {
-    prisma.opportunity.findMany.mockResolvedValue([{ ...normalizeOpportunity(Object.fromEntries(opportunityFields.map((field, index) => [field, sourceRow[index]]))), id: 'id', approvalDate: new Date('2026-11-14T00:00:00Z'), actualRepairDate: new Date('2026-11-17T00:00:00Z'), subcategories: [{ category: { name: 'Additional category' } }] }]);
+    prisma.opportunity.findMany.mockResolvedValue([{ ...normalizeOpportunity(Object.fromEntries(opportunityFields.map((field, index) => [field, sourceRow[index]]))), id: 'id', approvalDate: new Date('2026-11-14T00:00:00Z'), actualRepairDate: new Date('2026-11-17T00:00:00Z'), invoiceDate: new Date('2026-11-19T00:00:00Z'), invoiceTime: '99', subcategories: [{ category: { name: 'Additional category' } }] }]);
     const result = await service.exportCsv(Object.assign(new OpportunityQueryDto(), { page: 88, limit: 25 }));
     expect(result).toContain('"Created / received date"'); expect(result).toContain('"1250.50"'); expect(result).toContain('"2026-11-13"');
     expect(result).toContain('Additional category');
-    expect(parseOpportunityCsv(Buffer.from(result), 'export.csv')[0]).toMatchObject({ approvalTime: '1', repairTime: '3' });
+    expect(parseOpportunityCsv(Buffer.from(result), 'export.csv')[0]).toMatchObject({ approvalTime: '1', repairTime: '3', invoiceTime: '2' });
     expect(prisma.opportunity.findMany.mock.calls[0][0].take).toBeUndefined(); expect(prisma.opportunity.findMany.mock.calls[0][0].skip).toBeUndefined();
   });
   it('fails closed without an intake key and rejects wrong keys or a different mailbox', async () => {

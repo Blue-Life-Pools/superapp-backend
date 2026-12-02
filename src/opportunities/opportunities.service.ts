@@ -25,10 +25,11 @@ const recordedInvoiceSelect = {
   invoiceNumber: true, invoiceAmount: true, invoiceDate: true,
 } satisfies Prisma.OpportunitySelect;
 const filterText = (value?: string) => value === missing ? null : value;
-const withOpportunityDurations = <T extends { creationDate: Date | null; approvalDate: Date | null; actualRepairDate: Date | null }>(item: T) => ({
+const withOpportunityDurations = <T extends { creationDate: Date | null; approvalDate: Date | null; actualRepairDate: Date | null; invoiceDate: Date | null }>(item: T) => ({
   ...item,
   approvalTime: elapsedCalendarDays(item.creationDate, item.approvalDate),
   repairTime: elapsedCalendarDays(item.approvalDate, item.actualRepairDate),
+  invoiceTime: elapsedCalendarDays(item.actualRepairDate, item.invoiceDate),
 });
 const csvLabels = ['Property', 'Linked property', 'Estimate number', 'Estimate amount', 'Status', 'Categories', 'Contractor', 'Opportunity name', 'Created / received date', 'Requested by', 'Approval date', 'Approved by', 'Estimated repair date', 'Skimmer', 'Assigned technician', 'Actual repair date', 'Invoice number', 'Invoice amount', 'Invoice date', 'Time to approve', 'Time to repair', 'Time to invoice'];
 

@@ -191,17 +191,27 @@ describe('Opportunities HTTP scope and intake', () => {
       OR: [{ categories: { has: 'Plumbing' } }, { subcategories: { some: { category: { name: 'Plumbing' } } } }],
     });
   });
-  it('returns calculated approval and repair times when reading records or changing dates', async () => {
+  it('returns calculated approval, repair and invoice times when reading records or changing dates', async () => {
     const http = request(app.getHttpServer());
-    const record = { id: 'existing', propertyName: 'Property', creationDate: new Date('2026-11-27'), approvalDate: new Date('2026-11-28'), actualRepairDate: new Date('2026-11-30'), approvalTime: '99', repairTime: '99' };
+    const record = { id: 'existing', propertyName: 'Property', creationDate: new Date('2026-11-27'), approvalDate: new Date('2026-11-28'), actualRepairDate: new Date('2026-11-30'), invoiceDate: new Date('2026-12-04'), approvalTime: '99', repairTime: '99', invoiceTime: '99' };
     prisma.opportunity.findFirst.mockResolvedValueOnce(record);
     const detail = await http.get('/opportunities/existing').set('Authorization', 'Bearer REPORTS').expect(200);
     expect(detail.body.approvalTime).toBe('1');
     expect(detail.body.repairTime).toBe('2');
+    expect(detail.body.invoiceTime).toBe('4');
     prisma.opportunity.update.mockResolvedValueOnce({ ...record, approvalDate: new Date('2026-11-30') });
     const updated = await http.patch('/opportunities/existing/work').set('Authorization', 'Bearer REPORTS').send({ approvalDate: '2026-11-30' }).expect(200);
     expect(updated.body.approvalTime).toBe('3');
     expect(updated.body.repairTime).toBe('0');
+    prisma.opportunity.update.mockResolvedValueOnce({ ...record, actualRepairDate: record.invoiceDate });
+    const invoicedSameDay = await http.patch('/opportunities/existing/work').set('Authorization', 'Bearer REPORTS').send({ actualRepairDate: '2026-12-04' }).expect(200);
+    expect(invoicedSameDay.body.invoiceTime).toBe('0');
+    prisma.opportunity.findFirst.mockResolvedValueOnce({ ...record, invoiceDate: new Date('2026-11-29') });
+    const invoiceBeforeRepair = await http.get('/opportunities/existing').set('Authorization', 'Bearer REPORTS').expect(200);
+    expect(invoiceBeforeRepair.body.invoiceTime).toBeNull();
+    prisma.opportunity.findFirst.mockResolvedValueOnce({ ...record, invoiceDate: null });
+    const missingInvoiceDate = await http.get('/opportunities/existing').set('Authorization', 'Bearer REPORTS').expect(200);
+    expect(missingInvoiceDate.body.invoiceTime).toBeNull();
     prisma.opportunity.update.mockResolvedValueOnce({ ...record, actualRepairDate: new Date('2026-11-27') });
     const reversed = await http.patch('/opportunities/existing/work').set('Authorization', 'Bearer REPORTS').send({ actualRepairDate: '2026-11-27' }).expect(200);
     expect(reversed.body.repairTime).toBeNull();
