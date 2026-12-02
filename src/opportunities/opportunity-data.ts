@@ -19,6 +19,10 @@ export function canonicalContractorName(name: string) {
   return contractorAliases.get(contractorKey(name).replace(/\s*\/\s*/g, '/')) ?? name;
 }
 const text = (value: unknown) => value === null || value === undefined || !String(value).trim() ? null : String(value).trim();
+export const opportunityTechnicianSeparator = '; ';
+export function opportunityTechnicians(value: string | null) {
+  return [...new Set(value?.split(';').map(name => name.trim()).filter(Boolean) ?? [])];
+}
 const headerKey = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 const requesterDepartments = new Map([
   ['operaciones', 'Operations'], ['operations', 'Operations'], ['tecnico', 'Operations'], ['technician', 'Operations'], ['manager', 'Operations'],
@@ -75,6 +79,8 @@ export function normalizeOpportunity(input: Partial<Record<OpportunityField, unk
     } else if (field === 'requestedBy') {
       const requester = text(value);
       result[field] = requester ? requesterDepartments.get(propertyKey(requester)) ?? requester : null;
+    } else if (field === 'assignedTechnician') {
+      result[field] = opportunityTechnicians(text(value)).join(opportunityTechnicianSeparator) || null;
     } else if (field === 'inSkimmer') {
       if (value === null || value === '') result[field] = null;
       else if (value === true || String(value).toLowerCase() === 'true') result[field] = true;

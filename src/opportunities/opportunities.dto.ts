@@ -19,7 +19,7 @@ export class OpportunityInputDto {
   @IsOptional() @IsString() @MaxLength(500) approvedBy?: string | null;
   @IsOptional() @IsString() estimatedRepairDate?: string | null;
   @IsOptional() @IsBoolean() inSkimmer?: boolean | null;
-  @IsOptional() @IsString() @MaxLength(300) assignedTechnician?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) assignedTechnician?: string | null;
   @IsOptional() @IsString() actualRepairDate?: string | null;
   @IsOptional() @IsString() @MaxLength(100) invoiceNumber?: string | null;
   @IsOptional() @IsString() @MaxLength(40) invoiceAmount?: string | null;

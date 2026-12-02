@@ -104,6 +104,23 @@ describe('Opportunities service', () => {
     prisma.opportunity.count.mockResolvedValue(1); const result = await service.list(Object.assign(new OpportunityQueryDto(), { page: 99 })); expect(result.page).toBe(1);
     await expect(service.list(Object.assign(new OpportunityQueryDto(), { from: '2026-12-01', to: '2026-01-01' }))).rejects.toThrow(BadRequestException);
   });
+  it('lists and filters individual technicians within a shared assignment', async () => {
+    const assignedTechnician = 'Ana Ruiz; Jose; Kim, Lee';
+    prisma.opportunity.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ status: 'Pending', propertyName: 'Test property', categories: [], contractor: null, assignedTechnician }]);
+    const result = await service.list(Object.assign(new OpportunityQueryDto(), { technician: 'Jose', property: 'Test property' }));
+    expect(result.facets.technicians).toEqual(['Ana Ruiz', 'Jose', 'Kim, Lee']);
+    expect(prisma.opportunity.count.mock.calls[0][0].where.AND).toHaveLength(2);
+    expect(prisma.opportunity.count.mock.calls[0][0].where.AND[1]).toEqual({ OR: [
+      { assignedTechnician: { equals: 'Jose', mode: 'insensitive' } },
+      { assignedTechnician: { startsWith: 'Jose; ', mode: 'insensitive' } },
+      { assignedTechnician: { contains: '; Jose; ', mode: 'insensitive' } },
+      { assignedTechnician: { endsWith: '; Jose', mode: 'insensitive' } },
+    ] });
+    expect(normalizeOpportunity({ assignedTechnician: 'Ana Ruiz;Jose; Ana Ruiz; Kim, Lee' }).assignedTechnician).toBe(assignedTechnician);
+    expect(normalizeOpportunity({ assignedTechnician: '' }).assignedTechnician).toBeNull();
+  });
   it('adds every source row atomically and makes a second CSV import a no-op', async () => {
     const seen = new Set<string>(); prisma.opportunity.createMany.mockImplementation(async ({ data }) => { let count = 0; for (const row of data) if (!seen.has(row.sourceRecordId)) { seen.add(row.sourceRecordId); count++; } return { count }; });
     const file = csv([sourceRow, sourceRow]);

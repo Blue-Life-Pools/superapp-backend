@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AutomationOpportunityDto, OpportunityInputDto, OpportunityQueryDto, RecordedInvoiceQueryDto, RecordOpportunityInvoiceDto, recordedInvoiceFields, UpdateOpportunityDto, UpdateRecordedInvoiceDto } from './opportunities.dto';
-import { elapsedCalendarDays, buildPropertyMatches, canonicalContractorName, contractorKey, dateValue, normalizeOpportunity, opportunityFields, parseOpportunityCsv, propertyKey } from './opportunity-data';
+import { elapsedCalendarDays, buildPropertyMatches, canonicalContractorName, contractorKey, dateValue, normalizeOpportunity, opportunityFields, opportunityTechnicians, opportunityTechnicianSeparator, parseOpportunityCsv, propertyKey } from './opportunity-data';
 import { approvedOpportunityStatuses, buildApprovedOpportunityMap } from './opportunity-map';
 import { opportunitySubcategoryLinks, opportunitySubcategorySelect } from './opportunity-taxonomy';
 
@@ -53,7 +53,20 @@ export class OpportunitiesService {
       }];
     }
     if (query.contractor) where.contractor = query.contractor === missing ? null : canonicalContractorName(query.contractor);
-    if (query.technician) where.assignedTechnician = filterText(query.technician);
+    if (query.technician === missing) where.assignedTechnician = null;
+    else if (query.technician?.trim()) {
+      const technician = query.technician.trim();
+      const pattern = technician.replace(/[\\%_]/g, '\\$&');
+      const separator = opportunityTechnicianSeparator;
+      where.AND = [...(Array.isArray(where.AND) ? where.AND : []), {
+        OR: [
+          { assignedTechnician: { equals: pattern, mode: 'insensitive' } },
+          { assignedTechnician: { startsWith: `${pattern}${separator}`, mode: 'insensitive' } },
+          { assignedTechnician: { contains: `${separator}${pattern}${separator}`, mode: 'insensitive' } },
+          { assignedTechnician: { endsWith: `${separator}${pattern}`, mode: 'insensitive' } },
+        ],
+      }];
+    }
     try {
       if (query.from || query.to) {
         const from = dateValue(query.from), to = dateValue(query.to);
@@ -78,17 +91,18 @@ export class OpportunitiesService {
       this.prisma.opportunityContractor.findMany({ select: { name: true } }),
       this.prisma.opportunityCategory.findMany({ where: { subcategories: { some: { opportunities: { some: { deletedAt: null } } } } }, select: { name: true } }),
     ]);
-    const values = (field: 'status' | 'propertyName' | 'contractor' | 'assignedTechnician') => [...new Set(options.map((row) => row[field]).filter((value): value is string => value !== null))].sort((a, b) => a.localeCompare(b));
+    const values = (field: 'status' | 'propertyName' | 'contractor') => [...new Set(options.map((row) => row[field]).filter((value): value is string => value !== null))].sort((a, b) => a.localeCompare(b));
     const count = (status: string) => counts.filter((row) => row.status?.toLowerCase() === status).reduce((sum, row) => sum + row._count._all, 0);
     const categories = [...new Set([...options.flatMap(row => row.categories), ...catalogCategories.map(category => category.name)])].sort();
     const contractors = values('contractor');
+    const technicians = [...new Set(options.flatMap(row => opportunityTechnicians(row.assignedTechnician)))].sort((a, b) => a.localeCompare(b));
     const contractorOptions = new Map<string, string>();
     for (const rawName of [...catalogContractors.map(entry => entry.name), ...contractors]) {
       const name = canonicalContractorName(rawName);
       const key = contractorKey(name);
       if (key && !contractorOptions.has(key)) contractorOptions.set(key, name);
     }
-    return { items: items.map(withOpportunityDurations), total, page, limit, stats: { all: counts.reduce((sum, row) => sum + row._count._all, 0), pending: count('pending'), accepted: count('accepted'), converted: count('converted') }, facets: { statuses: values('status'), properties: values('propertyName'), categories, contractors, contractorOptions: [...contractorOptions.values()].sort((a, b) => a.localeCompare(b)), technicians: values('assignedTechnician'), hasUnspecifiedStatus: options.some((row) => row.status === null) } };
+    return { items: items.map(withOpportunityDurations), total, page, limit, stats: { all: counts.reduce((sum, row) => sum + row._count._all, 0), pending: count('pending'), accepted: count('accepted'), converted: count('converted') }, facets: { statuses: values('status'), properties: values('propertyName'), categories, contractors, contractorOptions: [...contractorOptions.values()].sort((a, b) => a.localeCompare(b)), technicians, hasUnspecifiedStatus: options.some((row) => row.status === null) } };
   }
   addContractor(value: string) {
     const name = canonicalContractorName(value.trim().replace(/\s+/g, ' '));
