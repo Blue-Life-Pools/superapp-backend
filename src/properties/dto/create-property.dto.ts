@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   ValidateNested,
 } from 'class-validator';
 import { CreateWaterBodyDto } from './create-water-body.dto';
@@ -66,6 +67,12 @@ function normalizePropertyType(value: unknown) {
 export class CreatePropertyDto {
   @IsString()
   name: string;
+
+  @IsOptional()
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() || null : value)
+  @IsString()
+  @MaxLength(100)
+  sku?: string | null;
 
   @IsOptional()
   @Transform(({ value }) => normalizeUpper(value))

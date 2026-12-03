@@ -21,6 +21,7 @@ model ManagementCompany {
 model Property {
   id                     String             @id @default(uuid())
   code                   String?            @unique
+  sku                    String?
   name                   String
   leadSource             String?
   propertyType           String?
