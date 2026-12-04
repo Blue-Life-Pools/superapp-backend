@@ -4,10 +4,13 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Param,
   Patch,
+  ParseUUIDPipe,
   Post,
+  Req,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -24,12 +27,17 @@ import { UpdateSalesActivityDto } from './dto/update-sales-activity.dto';
 import { CreateProposalEmailDraftDto } from './dto/create-proposal-email-draft.dto';
 import { ProposalChemicalEstimateDto } from './dto/proposal-chemical-estimate.dto';
 import { Roles } from '../auth/auth.decorators';
+import type { AuthenticatedRequest } from '../auth/auth.guard';
+import { PropertyRegistrationAlertsService } from './property-registration-alerts.service';
 
 @Controller('properties')
 @ApiTags('Properties')
 @Roles('COMMERCIAL', 'CHEMICALS', 'HEALTH', 'REPORTS', 'QUALITY')
 export class PropertiesController {
-  constructor(private readonly propertiesService: PropertiesService) {}
+  constructor(
+    private readonly propertiesService: PropertiesService,
+    private readonly registrationAlerts: PropertyRegistrationAlertsService,
+  ) {}
 
   @Get()
   findAll() {
@@ -61,6 +69,20 @@ export class PropertiesController {
     return this.propertiesService.proposalChemicalEstimate(id, data);
   }
 
+  @Get('registration-alerts')
+  @Roles('COMMERCIAL')
+  @Header('Cache-Control', 'private, no-store')
+  pendingRegistrations(@Req() request: AuthenticatedRequest) {
+    return this.registrationAlerts.pending(request.appUser!.email);
+  }
+
+  @Patch('registration-alerts/:id/complete')
+  @Roles('COMMERCIAL')
+  @HttpCode(204)
+  async completeRegistration(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @Req() request: AuthenticatedRequest) {
+    await this.registrationAlerts.complete(request.appUser!.email, id);
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.propertiesService.findOne(id);
@@ -68,8 +90,8 @@ export class PropertiesController {
 
   @Post()
   @Roles('COMMERCIAL')
-  create(@Body() data: CreatePropertyDto) {
-    return this.propertiesService.create(data);
+  create(@Body() data: CreatePropertyDto, @Req() request: AuthenticatedRequest) {
+    return this.propertiesService.create(data, request.appUser!.name);
   }
 
   @Patch(':id')

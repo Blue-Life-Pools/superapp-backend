@@ -41,6 +41,7 @@ model Property {
   contacts               PropertyContact[]
   waterBodies            WaterBody[]
   salesActivities        SalesActivity[]
+  registrationAlert      PropertyRegistrationAlert?
   reportIncidents        ReportIncident[]
   complaints             Complaint[]
   qualityInspections     QualityInspection[]
@@ -65,6 +66,16 @@ model Property {
   chemicalFollowUpResolvedBy AppUser? @relation("ChemicalFollowUpResolvers", fields: [chemicalFollowUpResolvedById], references: [id], onDelete: SetNull)
 
   @@index([lifecycleStatus])
+}
+
+model PropertyRegistrationAlert {
+  propertyId  String   @id
+  property    Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  createdBy   String
+  createdAt   DateTime @default(now())
+  completedAt DateTime?
+
+  @@index([completedAt, createdAt])
 }
 
 model Opportunity {

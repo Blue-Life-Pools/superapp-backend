@@ -1,6 +1,23 @@
 import { PropertiesService } from './properties.service';
 
 describe('PropertiesService', () => {
+  it('creates a registration alert in the same write as a new property', async () => {
+    const create = jest.fn().mockResolvedValue({ id: 'property-1' });
+    const findMany = jest.fn().mockResolvedValue([]);
+    const service = new PropertiesService({ property: { create, findMany } } as never, {} as never, {} as never);
+    jest.spyOn(service, 'provisionSharePointFolder').mockResolvedValue({ id: 'property-1' } as never);
+
+    const input = { name: 'New pool', contacts: [{ email: 'manager@example.test', role: 'PROPERTY_MANAGER' }] };
+    await service.create(input, 'Commercial user');
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ registrationAlert: { create: { createdBy: 'Commercial user' } } }),
+    }));
+
+    findMany.mockResolvedValue([input]);
+    await expect(service.create(input, 'Commercial user')).rejects.toThrow(/already exists/);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
   it('persists a water-body-only update including size and gallons', async () => {
     const transaction = {
       property: { update: jest.fn().mockResolvedValue({ id: 'property-1' }) },

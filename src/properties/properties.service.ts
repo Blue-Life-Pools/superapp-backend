@@ -195,7 +195,7 @@ export class PropertiesService {
     return property;
   }
 
-  async create(data: CreatePropertyDto) {
+  async create(data: CreatePropertyDto, createdBy: string) {
     const { contacts, waterBodies, managementCompanyName, ...propertyData } =
       data;
     propertyData.name = propertyData.name.trim();
@@ -277,6 +277,7 @@ export class PropertiesService {
     const property = await this.prisma.property.create({
       data: {
         ...propertyData,
+        registrationAlert: { create: { createdBy } },
         ...(normalizedManagementCompanyName
           ? {
               managementCompany: {
