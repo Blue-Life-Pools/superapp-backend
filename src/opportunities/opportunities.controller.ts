@@ -9,7 +9,7 @@ import { OpportunitiesMailEventsService } from './opportunities-mail-events.serv
 import { AutomationOpportunityDto, LinkOpportunityEmailDto, OpportunityCategoryNameDto, OpportunityContractorNameDto, OpportunityInputDto, OpportunityMailSettingsDto, OpportunityQueryDto, RecordedInvoiceQueryDto, RecordOpportunityInvoiceDto, UpdateOpportunityDto, UpdateOpportunityStatusDto, UpdateOpportunityWorkDto, UpdateRecordedInvoiceDto } from './opportunities.dto';
 
 @Controller('opportunities')
-@Roles('COMMERCIAL', 'REPORTS')
+@Roles('COMMERCIAL', 'REPORTS', 'HEALTH')
 export class OpportunitiesController {
   constructor(private readonly opportunities: OpportunitiesService, private readonly mail: OpportunitiesMailService, private readonly events: OpportunitiesMailEventsService) {}
   @Get() list(@Query() query: OpportunityQueryDto) { return this.opportunities.list(query); }
@@ -21,11 +21,11 @@ export class OpportunitiesController {
   markEstimateRevisionRead(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @Req() request: AuthenticatedRequest) {
     return this.opportunities.markEstimateRevisionsRead(request.appUser!.id, id);
   }
-  @Post('contractor-options')
+  @Post('contractor-options') @Roles('COMMERCIAL', 'REPORTS')
   addContractor(@Body() body: OpportunityContractorNameDto) { return this.opportunities.addContractor(body.name); }
   @Get('category-catalog') categoryCatalog() { return this.opportunities.categoryCatalog(); }
-  @Post('category-catalog') addCategory(@Body() body: OpportunityCategoryNameDto) { return this.opportunities.addCategory(body.name); }
-  @Post('category-catalog/:categoryId/subcategories')
+  @Post('category-catalog') @Roles('COMMERCIAL', 'REPORTS') addCategory(@Body() body: OpportunityCategoryNameDto) { return this.opportunities.addCategory(body.name); }
+  @Post('category-catalog/:categoryId/subcategories') @Roles('COMMERCIAL', 'REPORTS')
   addSubcategory(@Param('categoryId', new ParseUUIDPipe({ version: '4' })) categoryId: string, @Body() body: OpportunityCategoryNameDto) {
     return this.opportunities.addSubcategory(categoryId, body.name);
   }
@@ -38,16 +38,16 @@ export class OpportunitiesController {
   exportRecordedInvoices(@Query() query: RecordedInvoiceQueryDto) {
     return this.opportunities.recordedInvoicesForExport(query.search);
   }
-  @Patch('mail') mailSettings(@Body() body: OpportunityMailSettingsDto) { return this.events.setEnabled(body.enabled); }
-  @Post('mail/sync') mailSync() { return this.mail.sync(); }
-  @Get('mail/review') mailReview() { return this.mail.reviewMessages(); }
-  @Post('mail/review/:id/link') linkMailReview(@Param('id') id: string, @Body() body: LinkOpportunityEmailDto) { return this.mail.linkReview(id, body.opportunityId); }
-  @Post('mail/review/:id') resolveMailReview(@Param('id') id: string, @Body() body: OpportunityInputDto) { return this.mail.resolveReview(id, body); }
+  @Patch('mail') @Roles('COMMERCIAL', 'REPORTS') mailSettings(@Body() body: OpportunityMailSettingsDto) { return this.events.setEnabled(body.enabled); }
+  @Post('mail/sync') @Roles('COMMERCIAL', 'REPORTS') mailSync() { return this.mail.sync(); }
+  @Get('mail/review') @Roles('COMMERCIAL', 'REPORTS') mailReview() { return this.mail.reviewMessages(); }
+  @Post('mail/review/:id/link') @Roles('COMMERCIAL', 'REPORTS') linkMailReview(@Param('id') id: string, @Body() body: LinkOpportunityEmailDto) { return this.mail.linkReview(id, body.opportunityId); }
+  @Post('mail/review/:id') @Roles('COMMERCIAL', 'REPORTS') resolveMailReview(@Param('id') id: string, @Body() body: OpportunityInputDto) { return this.mail.resolveReview(id, body); }
   @Get('export') async export(@Query() query: OpportunityQueryDto, @Res({ passthrough: true }) response: Response) {
     response.setHeader('Content-Type', 'text/csv; charset=utf-8'); response.setHeader('Content-Disposition', 'attachment; filename="opportunities.csv"');
     return this.opportunities.exportCsv(query);
   }
-  @Post('import')
+  @Post('import') @Roles('COMMERCIAL', 'REPORTS')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 3 * 1024 * 1024 } }))
   import(@UploadedFile() file?: { buffer: Buffer; originalname: string }) {
     if (!file || !file.originalname.toLowerCase().endsWith('.csv')) throw new BadRequestException('Choose a CSV file.');
@@ -55,7 +55,7 @@ export class OpportunitiesController {
   }
   @Post('automation') @Public() automation(@Body() body: AutomationOpportunityDto, @Headers('x-opportunities-key') key?: string) { return this.opportunities.ingest(body, key); }
   @Get(':id') detail(@Param('id') id: string) { return this.opportunities.detail(id); }
-  @Post() create(@Body() body: OpportunityInputDto, @Req() request: AuthenticatedRequest) {
+  @Post() @Roles('COMMERCIAL', 'REPORTS') create(@Body() body: OpportunityInputDto, @Req() request: AuthenticatedRequest) {
     return this.opportunities.create(body, request.appUser!.id);
   }
   @Patch(':id/invoice') @Roles('COMMERCIAL', 'REPORTS', 'CHEMICALS')
@@ -66,7 +66,7 @@ export class OpportunitiesController {
   updateRecordedInvoice(@Param('id') id: string, @Body() body: UpdateRecordedInvoiceDto, @Req() request: AuthenticatedRequest) {
     return this.opportunities.updateRecordedInvoice(id, body, request.appUser!.id);
   }
-  @Patch(':id/status')
+  @Patch(':id/status') @Roles('COMMERCIAL', 'REPORTS')
   updateStatus(@Param('id') id: string, @Body() body: UpdateOpportunityStatusDto, @Req() request: AuthenticatedRequest) {
     return this.opportunities.update(id, { status: body.status }, request.appUser!.id);
   }
@@ -74,7 +74,7 @@ export class OpportunitiesController {
   updateWork(@Param('id') id: string, @Body() body: UpdateOpportunityWorkDto, @Req() request: AuthenticatedRequest) {
     return this.opportunities.update(id, body, request.appUser!.id);
   }
-  @Patch(':id') update(@Param('id') id: string, @Body() body: UpdateOpportunityDto, @Req() request: AuthenticatedRequest) {
+  @Patch(':id') @Roles('COMMERCIAL', 'REPORTS') update(@Param('id') id: string, @Body() body: UpdateOpportunityDto, @Req() request: AuthenticatedRequest) {
     return this.opportunities.update(id, body, request.appUser!.id);
   }
   @Delete(':id') @Roles('REPORTS', 'SUPER_ADMIN') remove(@Param('id') id: string, @Req() request: AuthenticatedRequest) {

@@ -16,5 +16,6 @@ export function allowedAreas(role: AppRole) {
   }
   if (role === 'COMMERCIAL') return ['home', 'commercial', 'opportunities', 'invoicing', 'gasoline'] as const;
   if (role === 'CHEMICALS') return ['home', 'commercial', 'invoicing', 'chemicals', 'gasoline'] as const;
-  return ['home', role.toLowerCase(), 'gasoline'] as const;
+  if (role === 'HEALTH') return ['home', 'health', 'opportunities', 'gasoline'] as const;
+  return ['home', String(role).toLowerCase(), 'gasoline'] as const;
 }

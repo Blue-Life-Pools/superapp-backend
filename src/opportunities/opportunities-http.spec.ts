@@ -142,10 +142,10 @@ describe('Opportunities HTTP scope and intake', () => {
     prisma.opportunity.findFirst.mockResolvedValueOnce(updated);
     await http.patch('/opportunities/existing').set('Authorization', 'Bearer REPORTS').send({ invoiceNumber: null }).expect(400);
   });
-  it('allows Commercial, Reports and administrators to read the list, while rejecting unrelated areas and anonymous requests', async () => {
+  it('allows Commercial, Reports, Health and administrators to read the list, while rejecting unrelated areas and anonymous requests', async () => {
     await request(app.getHttpServer()).get('/opportunities').expect(401);
-    for (const role of ['COMMERCIAL', 'REPORTS', 'SUPER_ADMIN', 'OPERATIONS_DIRECTOR']) await request(app.getHttpServer()).get('/opportunities').set('Authorization', `Bearer ${role}`).expect(200);
-    for (const role of ['QUALITY', 'HEALTH', 'CHEMICALS']) await request(app.getHttpServer()).get('/opportunities').set('Authorization', `Bearer ${role}`).expect(403);
+    for (const role of ['COMMERCIAL', 'REPORTS', 'HEALTH', 'SUPER_ADMIN', 'OPERATIONS_DIRECTOR']) await request(app.getHttpServer()).get('/opportunities').set('Authorization', `Bearer ${role}`).expect(200);
+    for (const role of ['QUALITY', 'CHEMICALS']) await request(app.getHttpServer()).get('/opportunities').set('Authorization', `Bearer ${role}`).expect(403);
   });
   it('serves revision alerts to opportunity users and saves read state per account', async () => {
     const id = '71529ce3-8342-4410-8170-b5b6523b0539';
@@ -356,7 +356,7 @@ describe('Opportunities HTTP scope and intake', () => {
   it('protects the approved map with the same read access and validates its filters', async () => {
     await request(app.getHttpServer()).get('/opportunities/approved-map').expect(401);
     await request(app.getHttpServer()).get('/opportunities/approved-map').set('Authorization', 'Bearer QUALITY').expect(403);
-    for (const role of ['COMMERCIAL', 'REPORTS', 'SUPER_ADMIN', 'OPERATIONS_DIRECTOR']) await request(app.getHttpServer()).get('/opportunities/approved-map').set('Authorization', `Bearer ${role}`).expect(200);
+    for (const role of ['COMMERCIAL', 'REPORTS', 'HEALTH', 'SUPER_ADMIN', 'OPERATIONS_DIRECTOR']) await request(app.getHttpServer()).get('/opportunities/approved-map').set('Authorization', `Bearer ${role}`).expect(200);
     await request(app.getHttpServer()).get('/opportunities/approved-map?from=bad').set('Authorization', 'Bearer COMMERCIAL').expect(400);
   });
 });
