@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import type { AuthenticatedUser } from '../auth/auth.service';
 import { AutomationOpportunityDto, OpportunityInputDto, OpportunityQueryDto, RecordedInvoiceQueryDto, RecordOpportunityInvoiceDto, recordedInvoiceFields, UpdateOpportunityDto, UpdateRecordedInvoiceDto } from './opportunities.dto';
 import { elapsedCalendarDays, buildPropertyMatches, canonicalContractorName, contractorKey, dateValue, normalizeOpportunity, opportunityFields, opportunityTechnicians, opportunityTechnicianSeparator, parseOpportunityCsv, propertyKey } from './opportunity-data';
 import { approvedOpportunityStatuses, buildApprovedOpportunityMap } from './opportunity-map';
@@ -163,6 +164,16 @@ export class OpportunitiesService {
     const item = await this.prisma.opportunity.findFirst({ where: { id, deletedAt: null }, select });
     if (!item) throw new NotFoundException('Opportunity not found.');
     return withOpportunityDurations(item);
+  }
+  async comments(id: string) {
+    await this.detail(id);
+    return this.prisma.opportunityComment.findMany({ where: { opportunityId: id }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, authorName: true, body: true, createdAt: true } });
+  }
+  async addComment(id: string, body: string, user: AuthenticatedUser) {
+    await this.detail(id);
+    const text = body.trim();
+    if (!text) throw new BadRequestException('Write a comment before saving.');
+    return this.prisma.opportunityComment.create({ data: { opportunityId: id, authorId: user.id, authorName: user.name, body: text }, select: { id: true, authorName: true, body: true, createdAt: true } });
   }
   async estimateRevisions(userId: string) {
     const where = { revisedDescription: { not: null }, opportunity: { is: { deletedAt: null } } } satisfies Prisma.OpportunityEmailReceiptWhereInput;

@@ -30,6 +30,9 @@ export class OpportunityInputDto {
   @IsOptional() @IsString() @MaxLength(100) invoiceTime?: string | null;
 }
 export class UpdateOpportunityDto extends PartialType(OpportunityInputDto) {}
+export class OpportunityCommentDto {
+  @IsString() @Matches(/\S/) @MaxLength(2000) body!: string;
+}
 export class UpdateOpportunityWorkDto extends OmitType(UpdateOpportunityDto, ['invoiceNumber', 'invoiceAmount', 'invoiceDate', 'invoiceTime'] as const) {}
 export const recordedInvoiceFields = ['invoiceNumber', 'invoiceAmount', 'invoiceDate'] as const;
 export class UpdateRecordedInvoiceDto extends PickType(UpdateOpportunityDto, [

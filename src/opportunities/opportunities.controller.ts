@@ -6,7 +6,7 @@ import type { AuthenticatedRequest } from '../auth/auth.guard';
 import { OpportunitiesService } from './opportunities.service';
 import { OpportunitiesMailService } from './opportunities-mail.service';
 import { OpportunitiesMailEventsService } from './opportunities-mail-events.service';
-import { AutomationOpportunityDto, LinkOpportunityEmailDto, OpportunityCategoryNameDto, OpportunityContractorNameDto, OpportunityInputDto, OpportunityMailSettingsDto, OpportunityQueryDto, RecordedInvoiceQueryDto, RecordOpportunityInvoiceDto, UpdateOpportunityDto, UpdateOpportunityStatusDto, UpdateOpportunityWorkDto, UpdateRecordedInvoiceDto } from './opportunities.dto';
+import { AutomationOpportunityDto, LinkOpportunityEmailDto, OpportunityCategoryNameDto, OpportunityCommentDto, OpportunityContractorNameDto, OpportunityInputDto, OpportunityMailSettingsDto, OpportunityQueryDto, RecordedInvoiceQueryDto, RecordOpportunityInvoiceDto, UpdateOpportunityDto, UpdateOpportunityStatusDto, UpdateOpportunityWorkDto, UpdateRecordedInvoiceDto } from './opportunities.dto';
 
 @Controller('opportunities')
 @Roles('COMMERCIAL', 'REPORTS', 'HEALTH')
@@ -55,6 +55,10 @@ export class OpportunitiesController {
   }
   @Post('automation') @Public() automation(@Body() body: AutomationOpportunityDto, @Headers('x-opportunities-key') key?: string) { return this.opportunities.ingest(body, key); }
   @Get(':id') detail(@Param('id') id: string) { return this.opportunities.detail(id); }
+  @Get(':id/comments') comments(@Param('id') id: string) { return this.opportunities.comments(id); }
+  @Post(':id/comments') addComment(@Param('id') id: string, @Body() body: OpportunityCommentDto, @Req() request: AuthenticatedRequest) {
+    return this.opportunities.addComment(id, body.body, request.appUser!);
+  }
   @Post() @Roles('COMMERCIAL', 'REPORTS', 'HEALTH') create(@Body() body: OpportunityInputDto, @Req() request: AuthenticatedRequest) {
     return this.opportunities.create(body, request.appUser!.id);
   }
