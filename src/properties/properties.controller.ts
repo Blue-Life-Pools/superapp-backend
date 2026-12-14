@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Header,
   HttpCode,
@@ -91,13 +92,21 @@ export class PropertiesController {
   @Post()
   @Roles('COMMERCIAL')
   create(@Body() data: CreatePropertyDto, @Req() request: AuthenticatedRequest) {
+    if (data.sku != null) this.requireSkuEditor(request);
     return this.propertiesService.create(data, request.appUser!.name);
   }
 
   @Patch(':id')
   @Roles('COMMERCIAL')
-  update(@Param('id') id: string, @Body() data: UpdatePropertyDto) {
+  update(@Param('id') id: string, @Body() data: UpdatePropertyDto, @Req() request: AuthenticatedRequest) {
+    if (data.sku !== undefined) this.requireSkuEditor(request);
     return this.propertiesService.update(id, data);
+  }
+
+  private requireSkuEditor(request: AuthenticatedRequest) {
+    if (request.appUser?.email.trim().toLowerCase() !== 'technology@bluelifepools.com') {
+      throw new ForbiddenException('Only the Technology account can edit property SKUs.');
+    }
   }
 
   @Post(':id/sharepoint-folder')
