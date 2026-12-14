@@ -5,5 +5,6 @@ import { OpportunitiesMailService } from './opportunities-mail.service';
 import { MicrosoftGraphService } from '../microsoft-graph/microsoft-graph.service';
 import { OpportunitiesMailEventsService } from './opportunities-mail-events.service';
 import { OpportunitiesMailWebhookController } from './opportunities-mail-webhook.controller';
-@Module({ controllers: [OpportunitiesController, OpportunitiesMailWebhookController], providers: [OpportunitiesService, OpportunitiesMailService, OpportunitiesMailEventsService, MicrosoftGraphService] })
+import { OpportunityEstimateContactsController } from './opportunity-estimate-contacts.controller';
+@Module({ controllers: [OpportunityEstimateContactsController, OpportunitiesController, OpportunitiesMailWebhookController], providers: [OpportunitiesService, OpportunitiesMailService, OpportunitiesMailEventsService, MicrosoftGraphService] })
 export class OpportunitiesModule {}

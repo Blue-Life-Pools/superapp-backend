@@ -58,6 +58,7 @@ model Property {
   deletedAt              DateTime?
   quickbooksEstimates    QuickBooksEstimate[]
   opportunities          Opportunity[]
+  opportunityEstimateContact OpportunityEstimateContact?
   chemicalConsumptionPeriods ChemicalConsumptionPeriod[]
   chemicalFollowUpComments ChemicalFollowUpComment[]
   chemicalFollowUpResolvedAt DateTime?
@@ -66,6 +67,13 @@ model Property {
   chemicalFollowUpResolvedBy AppUser? @relation("ChemicalFollowUpResolvers", fields: [chemicalFollowUpResolvedById], references: [id], onDelete: SetNull)
 
   @@index([lifecycleStatus])
+}
+
+model OpportunityEstimateContact {
+  propertyId String   @id
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  emails     String?
+  comment    String   @default("")
 }
 
 model PropertyRegistrationAlert {
