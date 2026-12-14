@@ -1,7 +1,7 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Patch } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Header, NotFoundException, Param, ParseUUIDPipe, Patch } from '@nestjs/common';
 import { Prisma, type OpportunityEstimateContact } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString, IsUUID, MaxLength, ValidateNested, isEmail } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsEmail, IsIn, IsISO8601, IsOptional, IsString, IsUUID, MaxLength, ValidateNested, isEmail } from 'class-validator';
 import { Roles } from '../auth/auth.decorators';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -31,6 +31,34 @@ class EstimateContactEditsDto {
   cells!: EstimateContactCellDto[];
 }
 
+class PropertyEstimateRecipientDto {
+  @IsEmail()
+  email!: string;
+
+  @IsString()
+  @MaxLength(200)
+  name!: string;
+}
+
+class PropertyEstimateApproversDto {
+  @IsIn(['HOME', 'COMMERCIAL'])
+  source!: 'HOME' | 'COMMERCIAL';
+
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => PropertyEstimateRecipientDto)
+  recipients!: PropertyEstimateRecipientDto[];
+
+  @IsString()
+  @MaxLength(5000)
+  comment!: string;
+
+  @IsOptional()
+  @IsISO8601()
+  expectedUpdatedAt?: string | null;
+}
+
 const activeProperty = { deletedAt: null, lifecycleStatus: { not: 'INACTIVE' } } as const;
 
 function normalizeEmails(value: string) {
@@ -56,20 +84,52 @@ function nameUpdates(value: string): Record<string, string> {
   return Object.fromEntries(entries.map(([email, name]) => [email.toLowerCase(), (name as string).trim()]));
 }
 
-@Controller('opportunities/estimate-contacts')
+@Controller()
 @Roles('COMMERCIAL', 'REPORTS', 'HEALTH')
 export class OpportunityEstimateContactsController {
   constructor(private readonly prisma: PrismaService) {}
 
-  @Get()
+  @Get('opportunities/estimate-contacts')
+  @Header('Cache-Control', 'private, no-store')
   list() {
     return this.prisma.opportunityEstimateContact.findMany({ where: { property: activeProperty } });
   }
 
-  @Patch()
-  async save(@Body() body: EstimateContactEditsDto) {
+  @Get('properties/:propertyId/estimate-approvers')
+  @Roles('COMMERCIAL', 'CHEMICALS', 'HEALTH', 'REPORTS', 'QUALITY')
+  @Header('Cache-Control', 'private, no-store')
+  async propertyApprovers(@Param('propertyId', ParseUUIDPipe) propertyId: string) {
+    const property = await this.prisma.property.findFirst({
+      where: { id: propertyId, deletedAt: null },
+      select: { opportunityEstimateContact: true },
+    });
+    if (!property) throw new NotFoundException('Property not found.');
+    return { directory: property.opportunityEstimateContact };
+  }
+
+  @Patch('properties/:propertyId/estimate-approvers')
+  @Roles('COMMERCIAL')
+  async savePropertyApprovers(@Param('propertyId', ParseUUIDPipe) propertyId: string, @Body() body: PropertyEstimateApproversDto) {
+    const recipients = body.recipients.map(({ email, name }) => ({ email: email.trim(), name: name.trim() }));
+    if (new Set(recipients.map(({ email }) => email.toLowerCase())).size !== recipients.length) {
+      throw new BadRequestException('Each email address may appear only once.');
+    }
+    const [saved] = await this.saveCells([
+      { propertyId, field: 'emails', value: recipients.map(({ email }) => email).join('\n') },
+      { propertyId, field: 'names', value: JSON.stringify(Object.fromEntries(recipients.map(({ email, name }) => [email, name]))) },
+      { propertyId, field: 'comment', value: body.comment },
+    ], { source: body.source, expectedUpdatedAt: body.expectedUpdatedAt ?? null });
+    return saved;
+  }
+
+  @Patch('opportunities/estimate-contacts')
+  save(@Body() body: EstimateContactEditsDto) {
+    return this.saveCells(body.cells);
+  }
+
+  private async saveCells(cells: EstimateContactCellDto[], profile?: { source: 'HOME' | 'COMMERCIAL'; expectedUpdatedAt: string | null }) {
     const updates = new Map<string, CellUpdate>();
-    for (const { propertyId, field, value } of body.cells) {
+    for (const { propertyId, field, value } of cells) {
       const update = updates.get(propertyId) ?? {};
       if (field === 'names') {
         update.recipientNames = { ...update.recipientNames, ...nameUpdates(value) };
@@ -87,7 +147,10 @@ export class OpportunityEstimateContactsController {
         if (count !== ids.length) throw new NotFoundException('A property is no longer available in this directory.');
         const entries = await tx.opportunityEstimateContact.findMany({ where: { propertyId: { in: ids } } });
         const currentByProperty = new Map(entries.map(entry => [entry.propertyId, entry]));
-        for (const { propertyId, field, expectedValue } of body.cells) {
+        if (profile && (entries[0]?.updatedAt.toISOString() ?? null) !== profile.expectedUpdatedAt) {
+          throw new ConflictException('Estimate approvers changed elsewhere. Reload this profile before saving.');
+        }
+        for (const { propertyId, field, expectedValue } of cells) {
           if (expectedValue === undefined) continue;
           const entry = currentByProperty.get(propertyId);
           const current = field === 'emails' ? entry?.emails ?? null : entry?.comment ?? '';
@@ -101,6 +164,8 @@ export class OpportunityEstimateContactsController {
           const effectiveEmails = values.emails ?? current?.emails;
           const names = current?.recipientNames as Record<string, string> | undefined;
           const recipients = new Set((effectiveEmails ?? '').toLowerCase().split('\n').filter(Boolean));
+          const previousEmails = new Set(current?.emails?.toLowerCase().split('\n').filter(Boolean));
+          const sources = (current?.recipientSources ?? {}) as Record<string, string>;
           if (recipientNames && effectiveEmails == null) {
             const propertyContacts = await tx.propertyContact.findMany({ where: { propertyId }, select: { contact: { select: { email: true } } } });
             for (const { contact } of propertyContacts) if (contact.email) recipients.add(contact.email.trim().toLowerCase());
@@ -110,6 +175,12 @@ export class OpportunityEstimateContactsController {
           }
           const data = {
             ...values,
+            ...(values.emails !== undefined ? {
+              recipientSources: Object.fromEntries([...recipients].map(email => [
+                email,
+                sources[email] ?? (previousEmails.has(email) ? null : profile?.source ?? 'ESTIMATE_EMAILS'),
+              ]).filter(([, source]) => source !== null)),
+            } : {}),
             ...(recipientNames || values.emails !== undefined ? {
               recipientNames: Object.fromEntries(Object.entries({ ...names, ...recipientNames })
                 .filter(([email]) => recipients.has(email))),

@@ -75,6 +75,8 @@ model OpportunityEstimateContact {
   emails         String?
   comment        String   @default("")
   recipientNames Json     @default("{}")
+  recipientSources Json   @default("{}")
+  updatedAt      DateTime @default(now()) @updatedAt
 }
 
 model PropertyRegistrationAlert {

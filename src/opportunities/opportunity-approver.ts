@@ -24,13 +24,25 @@ export async function syncOpportunityApprover(
   if (!property) return;
   const directory = property.opportunityEstimateContact;
   const previousNames = (directory?.recipientNames ?? {}) as Record<string, string>;
+  const previousSources = (directory?.recipientSources ?? {}) as Record<string, string>;
+  const manualRecipients = (directory?.emails ?? '').split('\n').filter(address => {
+    const key = address.toLowerCase();
+    return key !== approver.email && ['HOME', 'COMMERCIAL'].includes(previousSources[key]);
+  });
+  const emails = [approver.email, ...manualRecipients].join('\n');
+  const recipientSources = Object.fromEntries([
+    [approver.email, ['HOME', 'COMMERCIAL'].includes(previousSources[approver.email]) ? previousSources[approver.email] : 'APPROVED_BY'],
+    ...manualRecipients.map(email => [email.toLowerCase(), previousSources[email.toLowerCase()]]),
+  ]);
   const nameChanged = Boolean(approver.name && previousNames[approver.email] !== approver.name);
-  if (directory?.emails === approver.email && !nameChanged) return;
+  const sourceChanged = Object.keys(previousSources).length !== Object.keys(recipientSources).length
+    || Object.entries(recipientSources).some(([email, source]) => source !== previousSources[email]);
+  if (directory?.emails === emails && !nameChanged && !sourceChanged) return;
   const names = approver.name ? { ...previousNames, [approver.email]: approver.name } : previousNames;
 
   await tx.opportunityEstimateContact.upsert({
     where: { propertyId },
-    create: { propertyId, emails: approver.email, recipientNames: names },
-    update: { emails: approver.email, ...(nameChanged ? { recipientNames: names } : {}) },
+    create: { propertyId, emails, recipientNames: names, recipientSources },
+    update: { emails, recipientSources, ...(nameChanged ? { recipientNames: names } : {}) },
   });
 }

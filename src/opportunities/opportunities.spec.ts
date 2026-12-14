@@ -161,7 +161,10 @@ describe('Opportunities service', () => {
     await service.update('100', { approvedBy: 'luis@example.test' }, 'user');
     expect(opportunities.get('100')?.approvedBy).toBe('luis@example.test');
     expect(opportunities.get('101')?.approvedBy).toBe('ana@example.test');
-    expect(directory).toEqual({ emails: 'luis@example.test', recipientNames: { 'ana@example.test': 'Ana' }, comment: 'Keep this note' });
+    expect(directory).toEqual({
+      emails: 'luis@example.test', recipientNames: { 'ana@example.test': 'Ana' },
+      recipientSources: { 'luis@example.test': 'APPROVED_BY' }, comment: 'Keep this note',
+    });
 
     await service.update('100', { approvedBy: 'Luis' }, 'user');
     await service.update('100', { approvedBy: null }, 'user');
@@ -179,7 +182,27 @@ describe('Opportunities service', () => {
     await service.importCsv(csv([first, last]), 'source.csv');
     expect(prisma.opportunityEstimateContact.upsert).toHaveBeenCalledTimes(1);
     expect(prisma.opportunityEstimateContact.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { propertyId: 'property-id' }, update: { emails: 'luis@example.test' },
+      where: { propertyId: 'property-id' }, update: { emails: 'luis@example.test', recipientSources: { 'luis@example.test': 'APPROVED_BY' } },
+    }));
+  });
+  it('keeps approvers added from property profiles alongside the latest approval', async () => {
+    const directory = {
+      emails: 'ana@example.test\nhome@example.test\ncommercial@example.test',
+      recipientNames: { 'home@example.test': 'Home Contact' },
+      recipientSources: { 'ana@example.test': 'APPROVED_BY', 'home@example.test': 'HOME', 'commercial@example.test': 'COMMERCIAL' },
+      comment: 'Keep this note',
+    };
+    prisma.opportunity.findFirst.mockResolvedValue({ id: '100', propertyId: 'property-id', approvedBy: 'ana@example.test' });
+    prisma.opportunity.update.mockResolvedValue({ id: '100', propertyId: 'property-id', approvedBy: 'luis@example.test' });
+    prisma.property.findFirst = jest.fn().mockResolvedValue({ opportunityEstimateContact: directory });
+    prisma.opportunityEstimateContact = { upsert: jest.fn() };
+
+    await service.update('100', { approvedBy: 'luis@example.test' }, 'user');
+    expect(prisma.opportunityEstimateContact.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: {
+        emails: 'luis@example.test\nhome@example.test\ncommercial@example.test',
+        recipientSources: { 'luis@example.test': 'APPROVED_BY', 'home@example.test': 'HOME', 'commercial@example.test': 'COMMERCIAL' },
+      },
     }));
   });
   it('exports all matching rows and the PO column without a page limit', async () => {
