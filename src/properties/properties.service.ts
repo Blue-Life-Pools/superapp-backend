@@ -870,6 +870,9 @@ export class PropertiesService {
       throw new NotFoundException(`No se encontró la propiedad con id ${id}`);
     }
 
+    const sharePointLinkUpdate = propertyData.sharepointFolderUrl !== undefined
+      && propertyData.sharepointFolderUrl !== existing.sharepointFolderUrl
+      ? { sharepointFolderId: null } : {};
     const identityFields = ['name', 'addressLine1', 'city', 'state', 'zipCode'] as const;
     if (identityFields.some((field) => propertyData[field] !== undefined)) {
       const candidateName = propertyData.name ?? existing.name;
@@ -902,6 +905,7 @@ export class PropertiesService {
         data: {
           ...propertyData,
           ...serviceStartUpdate,
+          ...sharePointLinkUpdate,
           ...(managementCompanyName !== undefined
             ? normalizedManagementCompanyName
               ? {
@@ -961,6 +965,7 @@ export class PropertiesService {
         data: {
           ...propertyData,
           ...serviceStartUpdate,
+          ...sharePointLinkUpdate,
           ...(managementCompanyName !== undefined
             ? normalizedManagementCompanyName
               ? {
@@ -1018,23 +1023,33 @@ export class PropertiesService {
       }
 
       if (waterBodies !== undefined) {
+        const retainedIds = waterBodies.flatMap(body => body.id ? [body.id] : []);
+        if (retainedIds.length) {
+          const ownedCount = await tx.waterBody.count({ where: { propertyId: id, id: { in: retainedIds } } });
+          if (ownedCount !== retainedIds.length) {
+            throw new BadRequestException('One or more water bodies are duplicated or do not belong to this property.');
+          }
+        }
         await tx.waterBody.deleteMany({
-          where: { propertyId: id },
+          where: { propertyId: id, ...(retainedIds.length ? { id: { notIn: retainedIds } } : {}) },
         });
 
-        if (waterBodies.length > 0) {
-          await tx.waterBody.createMany({
-            data: waterBodies.map((waterBody) => ({
-              propertyId: id,
-              name: waterBody.name.trim(),
-              technicianName: waterBody.technicianName?.trim() || null,
-              type: waterBody.type,
-              size: waterBody.size ?? null,
-              gallons: waterBody.gallons ?? null,
-              active: waterBody.active ?? true,
-            })),
-          });
+        const created: Prisma.WaterBodyCreateManyInput[] = [];
+        for (const body of waterBodies) {
+          const values = {
+            name: body.name.trim(),
+            technicianName: body.technicianName?.trim() || null,
+            type: body.type,
+            size: body.size ?? null,
+            gallons: body.gallons ?? null,
+          };
+          if (body.id) {
+            await tx.waterBody.update({ where: { id: body.id, propertyId: id }, data: { ...values, active: body.active } });
+          } else {
+            created.push({ ...values, propertyId: id, active: body.active ?? true });
+          }
         }
+        if (created.length) await tx.waterBody.createMany({ data: created });
       }
     });
 
