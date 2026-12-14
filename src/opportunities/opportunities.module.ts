@@ -6,5 +6,6 @@ import { MicrosoftGraphService } from '../microsoft-graph/microsoft-graph.servic
 import { OpportunitiesMailEventsService } from './opportunities-mail-events.service';
 import { OpportunitiesMailWebhookController } from './opportunities-mail-webhook.controller';
 import { OpportunityEstimateContactsController } from './opportunity-estimate-contacts.controller';
-@Module({ controllers: [OpportunityEstimateContactsController, OpportunitiesController, OpportunitiesMailWebhookController], providers: [OpportunitiesService, OpportunitiesMailService, OpportunitiesMailEventsService, MicrosoftGraphService] })
+import { OpportunityXimeUpdatesController } from './opportunity-xime-updates.controller';
+@Module({ controllers: [OpportunityEstimateContactsController, OpportunityXimeUpdatesController, OpportunitiesController, OpportunitiesMailWebhookController], providers: [OpportunitiesService, OpportunitiesMailService, OpportunitiesMailEventsService, MicrosoftGraphService] })
 export class OpportunitiesModule {}

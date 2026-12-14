@@ -295,7 +295,7 @@ export class OpportunitiesService {
       const saved = await tx.opportunity.create({
         data: { ...data, propertyId, subcategories } as Prisma.OpportunityUncheckedCreateInput, select,
       });
-      if (approver) await syncOpportunityApprover(tx, saved.propertyId, approver);
+      if (approver) await syncOpportunityApprover(tx, saved, approver);
       return saved;
     }, Boolean(approver && propertyId));
     return withOpportunityDurations(created);
@@ -319,7 +319,7 @@ export class OpportunitiesService {
           data: data as Prisma.OpportunityUncheckedUpdateInput, select,
         });
         if (approver && (approverChanged || saved.propertyId !== previous.propertyId)) {
-          await syncOpportunityApprover(tx, saved.propertyId, approver);
+          await syncOpportunityApprover(tx, saved, approver);
         }
         return saved;
       }, Boolean(approver && nextPropertyId));
@@ -345,7 +345,7 @@ export class OpportunitiesService {
     const hasApproverEmails = data.some(row => row.propertyId && opportunityApprover(row.approvedBy));
     const inserted = await this.prisma.$transaction(async (tx) => {
       let created = 0;
-      const latestApprovers = new Map<string, NonNullable<ReturnType<typeof opportunityApprover>>>();
+      const latestApprovers = new Map<string, { opportunity: Parameters<typeof syncOpportunityApprover>[1]; approver: NonNullable<ReturnType<typeof opportunityApprover>> }>();
       for (let index = 0; index < data.length; index += 200) {
         const batch = data.slice(index, index + 200);
         if (!batch.some(row => row.propertyId && opportunityApprover(row.approvedBy))) {
@@ -355,17 +355,18 @@ export class OpportunitiesService {
         const imported = await tx.opportunity.createManyAndReturn({
           data: batch,
           skipDuplicates: true,
-          select: { sourceRecordId: true },
+          select: { id: true, propertyId: true, estimateNumber: true, sourceRecordId: true },
         });
         created += imported.length;
-        const importedIds = new Set(imported.map(row => row.sourceRecordId));
+        const importedBySource = new Map(imported.map(row => [row.sourceRecordId, row]));
         for (const row of batch) {
-          if (!row.propertyId || !row.sourceRecordId || !importedIds.has(row.sourceRecordId)) continue;
+          const opportunity = row.sourceRecordId ? importedBySource.get(row.sourceRecordId) : undefined;
+          if (!opportunity?.propertyId) continue;
           const approver = opportunityApprover(row.approvedBy);
-          if (approver) latestApprovers.set(row.propertyId, approver);
+          if (approver) latestApprovers.set(opportunity.propertyId, { opportunity, approver });
         }
       }
-      for (const [propertyId, approver] of latestApprovers) await syncOpportunityApprover(tx, propertyId, approver);
+      for (const { opportunity, approver } of latestApprovers.values()) await syncOpportunityApprover(tx, opportunity, approver);
       return created;
     }, { timeout: 60000, ...(hasApproverEmails ? { isolationLevel: Prisma.TransactionIsolationLevel.Serializable } : {}) });
     return { rows: rows.length, inserted, skipped: rows.length - inserted, matchedProperties: data.filter((row) => row.propertyId).length, fileName };
@@ -406,7 +407,7 @@ export class OpportunitiesService {
     });
     const item = approver && common.propertyId ? await this.prisma.$transaction(async tx => {
       const saved = await write(tx);
-      await syncOpportunityApprover(tx, saved.propertyId, approver);
+      await syncOpportunityApprover(tx, saved, approver);
       return saved;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }) : await write(this.prisma);
     return withOpportunityDurations(item);

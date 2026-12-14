@@ -13,13 +13,18 @@ export function opportunityApprover(value: unknown) {
 
 export async function syncOpportunityApprover(
   tx: Prisma.TransactionClient,
-  propertyId: string | null,
+  opportunity: { id: string; propertyId: string | null; estimateNumber: string | null },
   approver: NonNullable<ReturnType<typeof opportunityApprover>>,
 ) {
+  const { id, propertyId, estimateNumber } = opportunity;
   if (!propertyId) return;
   const property = await tx.property.findFirst({
     where: { id: propertyId, deletedAt: null, lifecycleStatus: { not: 'INACTIVE' } },
-    select: { opportunityEstimateContact: true },
+    select: {
+      name: true,
+      opportunityEstimateContact: true,
+      contacts: { take: 1, orderBy: [{ isPrimary: 'desc' }, { id: 'asc' }], select: { contact: { select: { email: true } } } },
+    },
   });
   if (!property) return;
   const directory = property.opportunityEstimateContact;
@@ -39,10 +44,24 @@ export async function syncOpportunityApprover(
     || Object.entries(recipientSources).some(([email, source]) => source !== previousSources[email]);
   if (directory?.emails === emails && !nameChanged && !sourceChanged) return;
   const names = approver.name ? { ...previousNames, [approver.email]: approver.name } : previousNames;
+  const previousEmails = (directory?.emails ?? property.contacts?.[0]?.contact.email ?? '')
+    .split('\n').map(email => email.trim()).filter(email => isEmail(email));
 
   await tx.opportunityEstimateContact.upsert({
     where: { propertyId },
     create: { propertyId, emails, recipientNames: names, recipientSources },
     update: { emails, recipientSources, ...(nameChanged ? { recipientNames: names } : {}) },
   });
+  if (previousEmails.length && !previousEmails.some(email => email.toLowerCase() === approver.email)) {
+    await tx.opportunityApproverChange.create({
+      data: {
+        opportunityId: id,
+        propertyName: property.name,
+        estimateNumber,
+        previousEmails: previousEmails.join('\n'),
+        newEmail: approver.email,
+        newName: names[approver.email] || undefined,
+      },
+    });
+  }
 }

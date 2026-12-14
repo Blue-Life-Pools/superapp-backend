@@ -94,6 +94,7 @@ describe('Opportunities service', () => {
     prisma.opportunityCategory = { findMany: jest.fn().mockResolvedValue([{ name: 'Plumbing' }]) };
     prisma.opportunityContractor = { findMany: jest.fn().mockResolvedValue([{ name: 'Humberto/ Motors' }, { name: 'BLUE LIFE' }]) };
     prisma.opportunityEdit = { create: jest.fn().mockResolvedValue({}) };
+    prisma.opportunityApproverChange = { create: jest.fn().mockResolvedValue({}) };
     prisma.$transaction = jest.fn(async callback => callback(prisma));
     service = new OpportunitiesService(prisma, { get: () => configuredKey } as unknown as ConfigService);
   });
@@ -145,8 +146,8 @@ describe('Opportunities service', () => {
   });
   it('shows the most recently saved approver email even when an older opportunity still uses the previous email', async () => {
     const opportunities = new Map([
-      ['100', { id: '100', propertyId: 'property-id', approvedBy: 'ana@example.test' }],
-      ['101', { id: '101', propertyId: 'property-id', approvedBy: 'ana@example.test' }],
+      ['100', { id: '100', propertyId: 'property-id', approvedBy: 'ana@example.test', estimateNumber: '100' }],
+      ['101', { id: '101', propertyId: 'property-id', approvedBy: 'ana@example.test', estimateNumber: '101' }],
     ]);
     const directory = { emails: 'ana@example.test', recipientNames: { 'ana@example.test': 'Ana' }, comment: 'Keep this note' };
     prisma.opportunity.findFirst.mockImplementation(async ({ where }) => opportunities.get(where.id));
@@ -155,7 +156,7 @@ describe('Opportunities service', () => {
       opportunities.set(where.id, updated);
       return updated;
     });
-    prisma.property.findFirst = jest.fn().mockResolvedValue({ opportunityEstimateContact: directory });
+    prisma.property.findFirst = jest.fn().mockResolvedValue({ name: 'Test property', opportunityEstimateContact: directory, contacts: [] });
     prisma.opportunityEstimateContact = { upsert: jest.fn(async ({ update }) => Object.assign(directory, update)) };
 
     await service.update('100', { approvedBy: 'luis@example.test' }, 'user');
@@ -165,9 +166,15 @@ describe('Opportunities service', () => {
       emails: 'luis@example.test', recipientNames: { 'ana@example.test': 'Ana' },
       recipientSources: { 'luis@example.test': 'APPROVED_BY' }, comment: 'Keep this note',
     });
+    expect(prisma.opportunityApproverChange.create).toHaveBeenCalledWith({ data: {
+      opportunityId: '100', propertyName: 'Test property', estimateNumber: '100',
+      previousEmails: 'ana@example.test', newEmail: 'luis@example.test', newName: undefined,
+    } });
 
+    await service.update('100', { approvedBy: 'LUIS@example.test' }, 'user');
     await service.update('100', { approvedBy: 'Luis' }, 'user');
     await service.update('100', { approvedBy: null }, 'user');
+    expect(prisma.opportunityApproverChange.create).toHaveBeenCalledTimes(1);
     expect(prisma.opportunityEstimateContact.upsert).toHaveBeenCalledTimes(1);
     expect(directory.emails).toBe('luis@example.test');
   });
@@ -175,8 +182,10 @@ describe('Opportunities service', () => {
     const first = [...sourceRow], last = [...sourceRow];
     first[11] = 'ana@example.test';
     last[11] = 'luis@example.test';
-    prisma.opportunity.createManyAndReturn = jest.fn(async ({ data }) => [...data].reverse().map(row => ({ sourceRecordId: row.sourceRecordId })));
-    prisma.property.findFirst = jest.fn().mockResolvedValue({ opportunityEstimateContact: null });
+    prisma.opportunity.createManyAndReturn = jest.fn(async ({ data }) => [...data].reverse().map(row => ({
+      id: row.sourceRecordId, sourceRecordId: row.sourceRecordId, propertyId: row.propertyId, estimateNumber: row.estimateNumber,
+    })));
+    prisma.property.findFirst = jest.fn().mockResolvedValue({ name: 'Test property', opportunityEstimateContact: null, contacts: [] });
     prisma.opportunityEstimateContact = { upsert: jest.fn() };
 
     await service.importCsv(csv([first, last]), 'source.csv');
@@ -184,6 +193,7 @@ describe('Opportunities service', () => {
     expect(prisma.opportunityEstimateContact.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { propertyId: 'property-id' }, update: { emails: 'luis@example.test', recipientSources: { 'luis@example.test': 'APPROVED_BY' } },
     }));
+    expect(prisma.opportunityApproverChange.create).not.toHaveBeenCalled();
   });
   it('keeps approvers added from property profiles alongside the latest approval', async () => {
     const directory = {

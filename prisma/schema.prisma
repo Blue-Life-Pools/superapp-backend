@@ -125,6 +125,7 @@ model Opportunity {
   emailReceipts        OpportunityEmailReceipt[]
   comments             OpportunityComment[]
   edits                OpportunityEdit[]
+  approverChanges      OpportunityApproverChange[]
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
   deletedAt            DateTime?
@@ -134,6 +135,22 @@ model Opportunity {
   @@index([status])
   @@index([propertyId])
   @@index([estimateNumber])
+}
+
+model OpportunityApproverChange {
+  id             String      @id @default(uuid())
+  opportunityId  String
+  opportunity    Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  propertyName   String
+  estimateNumber String?
+  previousEmails String
+  newEmail       String
+  newName        String?
+  reviewedAt     DateTime?
+  createdAt      DateTime    @default(now())
+
+  @@index([reviewedAt, createdAt])
+  @@index([opportunityId])
 }
 
 model OpportunityComment {

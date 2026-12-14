@@ -97,7 +97,7 @@ export class OpportunitiesMailService {
       const message = { id: receipt.messageId, receivedDateTime: receipt.receivedAt.toISOString() };
       const subcategories = input.subcategoryIds ? { connect: await opportunitySubcategoryLinks(tx, input.subcategoryIds) } : undefined;
       const created = await tx.opportunity.create({ data: { ...fields, subcategories, propertyName: fields.propertyName as string, propertyId, source: 'MICROSOFT_365', sourceRecordId: emailIdentity(message), sourceMailbox: opportunityMailbox, receivedAt: receipt.receivedAt, sourceMetadata: { subject: receipt.subject, reviewed: true } } as Prisma.OpportunityUncheckedCreateInput });
-      if (approver) await syncOpportunityApprover(tx, propertyId, approver);
+      if (approver) await syncOpportunityApprover(tx, created, approver);
       await tx.opportunityEmailReceipt.update({ where: { id }, data: { status: 'IMPORTED', reason: null, opportunityId: created.id } });
       return { id: created.id };
     }, approver && propertyId ? { isolationLevel: Prisma.TransactionIsolationLevel.Serializable } : undefined);
