@@ -137,6 +137,11 @@ model Opportunity {
   @@index([estimateNumber])
 }
 
+model PrivateUpdateReview {
+  key        String   @id
+  reviewedAt DateTime @default(now())
+}
+
 model OpportunityApproverChange {
   id             String      @id @default(uuid())
   opportunityId  String

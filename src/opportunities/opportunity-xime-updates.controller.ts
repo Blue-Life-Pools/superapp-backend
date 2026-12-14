@@ -1,12 +1,17 @@
-import { Body, Controller, ForbiddenException, Get, Header, HttpCode, Param, ParseUUIDPipe, Patch, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Header, HttpCode, Param, ParseUUIDPipe, Patch, Query, Req } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { Roles } from '../auth/auth.decorators';
 import type { AuthenticatedRequest } from '../auth/auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
+import { listPrivateUpdates, type PrivateUpdateKind } from './private-update-items';
 
 class XimeUpdatesQuery {
+  @IsOptional()
+  @IsIn(['proposals', 'mismatches', 'history'])
+  kind?: PrivateUpdateKind | 'history';
+
   @IsOptional()
   @IsIn(['pending', 'reviewed'])
   status: 'pending' | 'reviewed' = 'pending';
@@ -50,6 +55,7 @@ export class OpportunityXimeUpdatesController {
   @Header('Cache-Control', 'private, no-store')
   async list(@Req() request: AuthenticatedRequest, @Query() query: XimeUpdatesQuery) {
     this.requireOwner(request);
+    if (query.kind && query.kind !== 'history') return listPrivateUpdates(this.prisma, query.kind, query);
     const search = query.search?.trim();
     const where: Prisma.OpportunityApproverChangeWhereInput = {
       reviewedAt: query.status === 'reviewed' ? { not: null } : null,
@@ -83,5 +89,17 @@ export class OpportunityXimeUpdatesController {
       where: { id, reviewedAt: body.reviewed ? null : { not: null } },
       data: { reviewedAt: body.reviewed ? new Date() : null },
     });
+  }
+
+  @Patch('review/:key')
+  @HttpCode(204)
+  async reviewCurrent(@Req() request: AuthenticatedRequest, @Param('key') key: string, @Body() body: XimeUpdateReview) {
+    this.requireOwner(request);
+    if (!/^(proposal|mismatch)-[a-f0-9]{64}$/.test(key)) throw new BadRequestException('Invalid update.');
+    if (body.reviewed) {
+      await this.prisma.privateUpdateReview.upsert({ where: { key }, create: { key }, update: {} });
+    } else {
+      await this.prisma.privateUpdateReview.deleteMany({ where: { key } });
+    }
   }
 }
