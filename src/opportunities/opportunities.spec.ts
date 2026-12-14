@@ -143,6 +143,45 @@ describe('Opportunities service', () => {
     expect(prisma.opportunity.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'Accepted' } }));
     await service.remove('id', 'user'); expect(prisma.opportunity.update.mock.calls[1][0].data.deletedAt).toBeInstanceOf(Date);
   });
+  it('shows the most recently saved approver email even when an older opportunity still uses the previous email', async () => {
+    const opportunities = new Map([
+      ['100', { id: '100', propertyId: 'property-id', approvedBy: 'ana@example.test' }],
+      ['101', { id: '101', propertyId: 'property-id', approvedBy: 'ana@example.test' }],
+    ]);
+    const directory = { emails: 'ana@example.test', recipientNames: { 'ana@example.test': 'Ana' }, comment: 'Keep this note' };
+    prisma.opportunity.findFirst.mockImplementation(async ({ where }) => opportunities.get(where.id));
+    prisma.opportunity.update.mockImplementation(async ({ where, data }) => {
+      const updated = { ...opportunities.get(where.id)!, ...data };
+      opportunities.set(where.id, updated);
+      return updated;
+    });
+    prisma.property.findFirst = jest.fn().mockResolvedValue({ opportunityEstimateContact: directory });
+    prisma.opportunityEstimateContact = { upsert: jest.fn(async ({ update }) => Object.assign(directory, update)) };
+
+    await service.update('100', { approvedBy: 'luis@example.test' }, 'user');
+    expect(opportunities.get('100')?.approvedBy).toBe('luis@example.test');
+    expect(opportunities.get('101')?.approvedBy).toBe('ana@example.test');
+    expect(directory).toEqual({ emails: 'luis@example.test', recipientNames: { 'ana@example.test': 'Ana' }, comment: 'Keep this note' });
+
+    await service.update('100', { approvedBy: 'Luis' }, 'user');
+    await service.update('100', { approvedBy: null }, 'user');
+    expect(prisma.opportunityEstimateContact.upsert).toHaveBeenCalledTimes(1);
+    expect(directory.emails).toBe('luis@example.test');
+  });
+  it('uses the last newly imported approver in CSV order for each property', async () => {
+    const first = [...sourceRow], last = [...sourceRow];
+    first[11] = 'ana@example.test';
+    last[11] = 'luis@example.test';
+    prisma.opportunity.createManyAndReturn = jest.fn(async ({ data }) => [...data].reverse().map(row => ({ sourceRecordId: row.sourceRecordId })));
+    prisma.property.findFirst = jest.fn().mockResolvedValue({ opportunityEstimateContact: null });
+    prisma.opportunityEstimateContact = { upsert: jest.fn() };
+
+    await service.importCsv(csv([first, last]), 'source.csv');
+    expect(prisma.opportunityEstimateContact.upsert).toHaveBeenCalledTimes(1);
+    expect(prisma.opportunityEstimateContact.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { propertyId: 'property-id' }, update: { emails: 'luis@example.test' },
+    }));
+  });
   it('exports all matching rows and the PO column without a page limit', async () => {
     prisma.opportunity.findMany.mockResolvedValue([{ ...normalizeOpportunity(Object.fromEntries(opportunityFields.map((field, index) => [field, sourceRow[index]]))), id: 'id', purchaseOrder: '0007-A', approvalDate: new Date('2026-11-14T00:00:00Z'), actualRepairDate: new Date('2026-11-17T00:00:00Z'), invoiceDate: new Date('2026-11-19T00:00:00Z'), invoiceTime: '99', subcategories: [{ category: { name: 'Additional category' } }] }]);
     const result = await service.exportCsv(Object.assign(new OpportunityQueryDto(), { page: 88, limit: 25 }));

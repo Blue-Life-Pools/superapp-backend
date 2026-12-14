@@ -8,6 +8,7 @@ import { AutomationOpportunityDto, OpportunityInputDto, OpportunityQueryDto, Rec
 import { elapsedCalendarDays, buildPropertyMatches, canonicalContractorName, contractorKey, dateValue, normalizeOpportunity, opportunityFields, opportunityTechnicians, opportunityTechnicianSeparator, parseOpportunityCsv, propertyKey } from './opportunity-data';
 import { approvedOpportunityStatuses, buildApprovedOpportunityMap } from './opportunity-map';
 import { opportunitySubcategoryLinks, opportunitySubcategorySelect } from './opportunity-taxonomy';
+import { opportunityApprover, syncOpportunityApprover } from './opportunity-approver';
 
 const select = { id: true, propertyId: true, propertyName: true, linkedPropertyName: true, estimateNumber: true, estimateAmount: true, status: true, categories: true, subcategories: { select: opportunitySubcategorySelect, orderBy: [{ category: { nameKey: 'asc' } }, { nameKey: 'asc' }] }, contractor: true, name: true, creationDate: true, requestedBy: true, approvalDate: true, approvedBy: true, purchaseOrder: true, estimatedRepairDate: true, inSkimmer: true, assignedTechnician: true, actualRepairDate: true, invoiceNumber: true, invoiceAmount: true, invoiceDate: true, invoiceTime: true, source: true, sourceMailbox: true, receivedAt: true, updatedAt: true } satisfies Prisma.OpportunitySelect;
 const missing = '__NOT_RECORDED__';
@@ -50,12 +51,21 @@ const csvLabels = ['Property', 'Linked property', 'Estimate number', 'Estimate a
 @Injectable()
 export class OpportunitiesService {
   constructor(private readonly prisma: PrismaService, private readonly config: ConfigService) {}
-  private saveWithEditor<T extends { id: string }>(userId: string, action: OpportunityEditAction, save: (tx: Prisma.TransactionClient) => Promise<T>) {
-    return this.prisma.$transaction(async tx => {
+  private async saveWithEditor<T extends { id: string }>(userId: string, action: OpportunityEditAction, save: (tx: Prisma.TransactionClient) => Promise<T>, syncApprover = false) {
+    const write = async (tx: Prisma.TransactionClient) => {
       const saved = await save(tx);
       await tx.opportunityEdit.create({ data: { opportunityId: saved.id, userId, action } });
       return saved;
-    });
+    };
+    if (!syncApprover) return this.prisma.$transaction(write);
+    try {
+      return await this.prisma.$transaction(write, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+        throw new ConflictException('This opportunity or its estimate contacts were updated elsewhere. Refresh before trying again.');
+      }
+      throw error;
+    }
   }
   private normalize(input: OpportunityInputDto | UpdateOpportunityDto) {
     try { return normalizeOpportunity(input); } catch (error) { throw new BadRequestException((error as Error).message); }
@@ -277,11 +287,17 @@ export class OpportunitiesService {
   }
   async create(input: OpportunityInputDto, userId: string) {
     const data = this.normalize(input);
+    const approver = opportunityApprover(data.approvedBy);
+    if (approver) data.approvedBy = approver.email;
     const subcategories = input.subcategoryIds ? { connect: await opportunitySubcategoryLinks(this.prisma, input.subcategoryIds) } : undefined;
     const propertyId = await this.matchProperty(data);
-    const created = await this.saveWithEditor(userId, 'CREATE', tx => tx.opportunity.create({
-      data: { ...data, propertyId, subcategories } as Prisma.OpportunityUncheckedCreateInput, select,
-    }));
+    const created = await this.saveWithEditor(userId, 'CREATE', async tx => {
+      const saved = await tx.opportunity.create({
+        data: { ...data, propertyId, subcategories } as Prisma.OpportunityUncheckedCreateInput, select,
+      });
+      if (approver) await syncOpportunityApprover(tx, saved.propertyId, approver);
+      return saved;
+    }, Boolean(approver && propertyId));
     return withOpportunityDurations(created);
   }
   async update(id: string, input: UpdateOpportunityDto, userId: string) {
@@ -289,13 +305,24 @@ export class OpportunitiesService {
     if (hasInvoiceDetails(previous) && !hasInvoiceDetails({ ...previous, ...data })) {
       throw new BadRequestException('Keep at least one invoice field filled in.');
     }
-    if ('propertyName' in data || 'linkedPropertyName' in data) data.propertyId = await this.matchProperty({ ...previous, ...data });
+    const propertyChanged = 'propertyName' in data || 'linkedPropertyName' in data;
+    const approverChanged = 'approvedBy' in data;
+    const approver = opportunityApprover(approverChanged ? data.approvedBy : propertyChanged ? previous.approvedBy : null);
+    if (approver && approverChanged) data.approvedBy = approver.email;
+    if (propertyChanged || (approver && !previous.propertyId)) data.propertyId = await this.matchProperty({ ...previous, ...data });
+    const nextPropertyId = 'propertyId' in data ? data.propertyId : previous.propertyId;
     if (input.subcategoryIds) data.subcategories = { set: await opportunitySubcategoryLinks(this.prisma, input.subcategoryIds) };
     try {
-      const updated = await this.saveWithEditor(userId, 'UPDATE', tx => tx.opportunity.update({
-        where: { id, deletedAt: null, updatedAt: previous.updatedAt },
-        data: data as Prisma.OpportunityUncheckedUpdateInput, select,
-      }));
+      const updated = await this.saveWithEditor(userId, 'UPDATE', async tx => {
+        const saved = await tx.opportunity.update({
+          where: { id, deletedAt: null, updatedAt: previous.updatedAt },
+          data: data as Prisma.OpportunityUncheckedUpdateInput, select,
+        });
+        if (approver && (approverChanged || saved.propertyId !== previous.propertyId)) {
+          await syncOpportunityApprover(tx, saved.propertyId, approver);
+        }
+        return saved;
+      }, Boolean(approver && nextPropertyId));
       return withOpportunityDurations(updated);
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
@@ -315,11 +342,32 @@ export class OpportunitiesService {
     try { rows = parseOpportunityCsv(buffer, fileName); } catch (error) { throw new BadRequestException((error as Error).message); }
     const properties = await this.prisma.property.findMany({ where: { deletedAt: null }, select: { id: true, name: true } }), match = buildPropertyMatches(properties);
     const data = rows.map((row) => ({ ...row, propertyId: match([row.propertyName as string, row.linkedPropertyName as string]) })) as Prisma.OpportunityCreateManyInput[];
+    const hasApproverEmails = data.some(row => row.propertyId && opportunityApprover(row.approvedBy));
     const inserted = await this.prisma.$transaction(async (tx) => {
       let created = 0;
-      for (let index = 0; index < data.length; index += 200) created += (await tx.opportunity.createMany({ data: data.slice(index, index + 200), skipDuplicates: true })).count;
+      const latestApprovers = new Map<string, NonNullable<ReturnType<typeof opportunityApprover>>>();
+      for (let index = 0; index < data.length; index += 200) {
+        const batch = data.slice(index, index + 200);
+        if (!batch.some(row => row.propertyId && opportunityApprover(row.approvedBy))) {
+          created += (await tx.opportunity.createMany({ data: batch, skipDuplicates: true })).count;
+          continue;
+        }
+        const imported = await tx.opportunity.createManyAndReturn({
+          data: batch,
+          skipDuplicates: true,
+          select: { sourceRecordId: true },
+        });
+        created += imported.length;
+        const importedIds = new Set(imported.map(row => row.sourceRecordId));
+        for (const row of batch) {
+          if (!row.propertyId || !row.sourceRecordId || !importedIds.has(row.sourceRecordId)) continue;
+          const approver = opportunityApprover(row.approvedBy);
+          if (approver) latestApprovers.set(row.propertyId, approver);
+        }
+      }
+      for (const [propertyId, approver] of latestApprovers) await syncOpportunityApprover(tx, propertyId, approver);
       return created;
-    }, { timeout: 60000 });
+    }, { timeout: 60000, ...(hasApproverEmails ? { isolationLevel: Prisma.TransactionIsolationLevel.Serializable } : {}) });
     return { rows: rows.length, inserted, skipped: rows.length - inserted, matchedProperties: data.filter((row) => row.propertyId).length, fileName };
   }
   async exportCsv(query: OpportunityQueryDto) {
@@ -344,11 +392,23 @@ export class OpportunitiesService {
     const parts = new Intl.DateTimeFormat('en', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(receivedAt));
     const day = ['year', 'month', 'day'].map((type) => parts.find((part) => part.type === type)!.value).join('-');
     const data = this.normalize({ ...fields, creationDate: day });
+    const approver = opportunityApprover(data.approvedBy);
+    if (approver) data.approvedBy = approver.email;
     const identity = { source: 'POWER_AUTOMATE', sourceRecordId: externalId.trim() };
     const existing = await this.prisma.opportunity.findUnique({ where: { source_sourceRecordId: identity } });
     if (existing?.deletedAt) return { id: existing.id, skipped: true };
     const common = { ...data, propertyId: await this.matchProperty(data), sourceMailbox: mailbox.toLowerCase(), receivedAt: new Date(receivedAt) };
-    const item = await this.prisma.opportunity.upsert({ where: { source_sourceRecordId: identity }, create: { ...common, ...identity, status: data.status ?? 'Pending' } as Prisma.OpportunityUncheckedCreateInput, update: common as Prisma.OpportunityUncheckedUpdateInput, select });
+    const write = (db: Prisma.TransactionClient) => db.opportunity.upsert({
+      where: { source_sourceRecordId: identity },
+      create: { ...common, ...identity, status: data.status ?? 'Pending' } as Prisma.OpportunityUncheckedCreateInput,
+      update: common as Prisma.OpportunityUncheckedUpdateInput,
+      select,
+    });
+    const item = approver && common.propertyId ? await this.prisma.$transaction(async tx => {
+      const saved = await write(tx);
+      await syncOpportunityApprover(tx, saved.propertyId, approver);
+      return saved;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }) : await write(this.prisma);
     return withOpportunityDurations(item);
   }
 }

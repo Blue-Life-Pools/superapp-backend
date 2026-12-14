@@ -9,6 +9,7 @@ import { opportunitySubcategoryLinks } from './opportunity-taxonomy';
 import { emailIdentity, estimateSender, opportunityMailbox, parseEstimateEmail, type EmailOpportunityFields, type EstimateMessage } from './opportunity-email';
 import { readEstimatePdf } from './opportunity-estimate-pdf';
 import { OpportunityInputDto } from './opportunities.dto';
+import { opportunityApprover, syncOpportunityApprover } from './opportunity-approver';
 
 type MessagePage = { value: EstimateMessage[]; '@odata.nextLink'?: string };
 type EstimateAttachment = { id: string; name?: string; contentType?: string; size?: number; isInline?: boolean; contentBytes?: string; '@odata.type'?: string };
@@ -84,7 +85,10 @@ export class OpportunitiesMailService {
   async resolveReview(id: string, input: OpportunityInputDto) {
     let fields: Record<string, unknown>;
     try { fields = normalizeOpportunity(input); } catch (error) { throw new BadRequestException((error as Error).message); }
+    const approver = opportunityApprover(fields.approvedBy);
+    if (approver) fields.approvedBy = approver.email;
     const properties = await this.prisma.property.findMany({ where: { deletedAt: null }, select: { id: true, name: true } });
+    const propertyId = buildPropertyMatches(properties)([fields.propertyName as string]);
     return this.prisma.$transaction(async tx => {
       const receipt = await tx.opportunityEmailReceipt.findUnique({ where: { id } });
       if (!receipt || receipt.status !== 'NEEDS_REVIEW') throw new NotFoundException('This email no longer needs review.');
@@ -92,10 +96,11 @@ export class OpportunitiesMailService {
       if (!claim.count) throw new NotFoundException('This email no longer needs review.');
       const message = { id: receipt.messageId, receivedDateTime: receipt.receivedAt.toISOString() };
       const subcategories = input.subcategoryIds ? { connect: await opportunitySubcategoryLinks(tx, input.subcategoryIds) } : undefined;
-      const created = await tx.opportunity.create({ data: { ...fields, subcategories, propertyName: fields.propertyName as string, propertyId: buildPropertyMatches(properties)([fields.propertyName as string]), source: 'MICROSOFT_365', sourceRecordId: emailIdentity(message), sourceMailbox: opportunityMailbox, receivedAt: receipt.receivedAt, sourceMetadata: { subject: receipt.subject, reviewed: true } } as Prisma.OpportunityUncheckedCreateInput });
+      const created = await tx.opportunity.create({ data: { ...fields, subcategories, propertyName: fields.propertyName as string, propertyId, source: 'MICROSOFT_365', sourceRecordId: emailIdentity(message), sourceMailbox: opportunityMailbox, receivedAt: receipt.receivedAt, sourceMetadata: { subject: receipt.subject, reviewed: true } } as Prisma.OpportunityUncheckedCreateInput });
+      if (approver) await syncOpportunityApprover(tx, propertyId, approver);
       await tx.opportunityEmailReceipt.update({ where: { id }, data: { status: 'IMPORTED', reason: null, opportunityId: created.id } });
       return { id: created.id };
-    });
+    }, approver && propertyId ? { isolationLevel: Prisma.TransactionIsolationLevel.Serializable } : undefined);
   }
   private graphPath(nextLink: string) {
     const url = new URL(nextLink);
