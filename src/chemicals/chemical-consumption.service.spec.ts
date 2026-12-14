@@ -48,6 +48,7 @@ describe('Home consumption history periods', () => {
   function setup(periods = [period('2026-09'), period('2026-10', 12, 20)], history: unknown[] = []) {
     const prisma = {
       property: { findMany: jest.fn().mockResolvedValue([property]) },
+      chemicalFollowUpComment: { findMany: jest.fn().mockResolvedValue([]) },
       chemicalConsumptionHistory: { findMany: jest.fn().mockResolvedValue(history) },
       chemicalConsumptionPeriod: { findMany: jest.fn().mockImplementation(async ({ where }) => periods.filter((row) => {
         const month = where.month;
@@ -76,6 +77,23 @@ describe('Home consumption history periods', () => {
     expect(result.periods.map((row) => row.month)).toEqual(['2026-09']);
     expect(prisma.chemicalConsumptionPeriod.findMany.mock.calls[0][0].where.month).toBe('2026-09');
     expect(prisma.chemicalConsumptionPeriod.findMany.mock.calls[1][0].where.month).toEqual({ startsWith: '2026-' });
+  });
+
+  it('returns leak indicators only for overconsumption properties tagged for the selected month', async () => {
+    const { service, prisma } = setup([
+      { ...period('2026-11'), monthlyFee: 100 },
+      { ...period('2026-12'), monthlyFee: 120 },
+    ]);
+    prisma.chemicalFollowUpComment.findMany.mockResolvedValue([{ propertyId: property.id }]);
+
+    expect((await service.list('2026-11')).leakFollowUpPropertyIds).toEqual([property.id]);
+    expect(prisma.chemicalFollowUpComment.findMany).toHaveBeenCalledWith({
+      where: { propertyId: { in: [property.id] }, tags: { hasEvery: ['leak', '2026-11'] } },
+      select: { propertyId: true },
+      distinct: ['propertyId'],
+    });
+    expect((await service.list('2026-12')).leakFollowUpPropertyIds).toEqual([]);
+    expect(prisma.chemicalFollowUpComment.findMany).toHaveBeenCalledTimes(1);
   });
 
   it('includes archived months once and preserves uploaded data and saved fees', async () => {

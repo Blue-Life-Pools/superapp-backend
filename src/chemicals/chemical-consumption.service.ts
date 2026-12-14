@@ -124,9 +124,19 @@ export class ChemicalConsumptionService {
       return { ...item, months: new Set(item.entries.map((entry) => entry.month)).size, resolved };
     }).filter((item) => item.months > 1).sort((a, b) => Number(a.resolved) - Number(b.resolved) || b.months - a.months || b.entries.length - a.entries.length || a.propertyName.localeCompare(b.propertyName));
     const followUpModel = (this.prisma as any).chemicalFollowUpComment;
-    const followUps = followUpModel?.groupBy ? await followUpModel.groupBy({ by: ['propertyId'], _count: { _all: true } }) : [];
+    const overconsumptionPropertyIds = [...overconsumptionMonthCounts.keys()];
+    const [followUps, leakFollowUps] = await Promise.all([
+      followUpModel?.groupBy ? followUpModel.groupBy({ by: ['propertyId'], _count: { _all: true } }) : [],
+      !allMonths && overconsumptionPropertyIds.length && followUpModel?.findMany
+        ? this.prisma.chemicalFollowUpComment.findMany({
+          where: { propertyId: { in: overconsumptionPropertyIds }, tags: { hasEvery: ['leak', month] } },
+          select: { propertyId: true },
+          distinct: ['propertyId'],
+        })
+        : [],
+    ]);
     const followUpCounts = Object.fromEntries(followUps.map((item) => [item.propertyId, item._count._all]));
-    return { properties, periods: presentedPeriods, overconsumptionMonthCounts: Object.fromEntries(overconsumptionMonthCounts), recurringOverconsumption: recurringOverconsumption.map((item) => ({ ...item, followUpCount: followUpCounts[item.propertyId] || 0 })), followUpCounts, history: { year: 2025, matchedProperties: history.size, unmatchedProperties: properties.length - history.size, preliminary: true } };
+    return { properties, periods: presentedPeriods, overconsumptionMonthCounts: Object.fromEntries(overconsumptionMonthCounts), recurringOverconsumption: recurringOverconsumption.map((item) => ({ ...item, followUpCount: followUpCounts[item.propertyId] || 0 })), followUpCounts, leakFollowUpPropertyIds: leakFollowUps.map(({ propertyId }) => propertyId), history: { year: 2025, matchedProperties: history.size, unmatchedProperties: properties.length - history.size, preliminary: true } };
   }
 
   async listFollowUp(propertyId: string) {
