@@ -70,10 +70,11 @@ model Property {
 }
 
 model OpportunityEstimateContact {
-  propertyId String   @id
-  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
-  emails     String?
-  comment    String   @default("")
+  propertyId     String   @id
+  property       Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  emails         String?
+  comment        String   @default("")
+  recipientNames Json     @default("{}")
 }
 
 model PropertyRegistrationAlert {

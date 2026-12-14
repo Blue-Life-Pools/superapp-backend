@@ -9,11 +9,11 @@ class EstimateContactCellDto {
   @IsUUID()
   propertyId!: string;
 
-  @IsIn(['emails', 'comment'])
-  field!: 'emails' | 'comment';
+  @IsIn(['emails', 'comment', 'names'])
+  field!: 'emails' | 'comment' | 'names';
 
   @IsString()
-  @MaxLength(5000)
+  @MaxLength(30000)
   value!: string;
 
   @IsOptional()
@@ -43,6 +43,19 @@ function normalizeEmails(value: string) {
   return [...addresses.values()].join('\n');
 }
 
+type CellUpdate = { emails?: string; comment?: string; recipientNames?: Record<string, string> };
+
+function nameUpdates(value: string): Record<string, string> {
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { throw new BadRequestException('Enter a name for each email address.'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new BadRequestException('Enter a name for each email address.');
+  const entries = Object.entries(parsed);
+  if (entries.some(([email, name]) => !isEmail(email) || typeof name !== 'string' || name.trim().length > 200)) {
+    throw new BadRequestException('Names must use a valid email address and be 200 characters or fewer.');
+  }
+  return Object.fromEntries(entries.map(([email, name]) => [email.toLowerCase(), (name as string).trim()]));
+}
+
 @Controller('opportunities/estimate-contacts')
 @Roles('COMMERCIAL', 'REPORTS', 'HEALTH')
 export class OpportunityEstimateContactsController {
@@ -55,10 +68,15 @@ export class OpportunityEstimateContactsController {
 
   @Patch()
   async save(@Body() body: EstimateContactEditsDto) {
-    const updates = new Map<string, { emails?: string; comment?: string }>();
+    const updates = new Map<string, CellUpdate>();
     for (const { propertyId, field, value } of body.cells) {
       const update = updates.get(propertyId) ?? {};
-      update[field] = field === 'emails' ? normalizeEmails(value) : value.trim();
+      if (field === 'names') {
+        update.recipientNames = { ...update.recipientNames, ...nameUpdates(value) };
+      } else {
+        if (value.length > 5000) throw new BadRequestException('The cell must be 5,000 characters or fewer.');
+        update[field] = field === 'emails' ? normalizeEmails(value) : value.trim();
+      }
       updates.set(propertyId, update);
     }
 
@@ -67,20 +85,40 @@ export class OpportunityEstimateContactsController {
         const ids = [...updates.keys()].sort();
         const count = await tx.property.count({ where: { id: { in: ids }, ...activeProperty } });
         if (count !== ids.length) throw new NotFoundException('A property is no longer available in this directory.');
+        const entries = await tx.opportunityEstimateContact.findMany({ where: { propertyId: { in: ids } } });
+        const currentByProperty = new Map(entries.map(entry => [entry.propertyId, entry]));
         for (const { propertyId, field, expectedValue } of body.cells) {
           if (expectedValue === undefined) continue;
-          const entry = await tx.opportunityEstimateContact.findUnique({ where: { propertyId } });
+          const entry = currentByProperty.get(propertyId);
           const current = field === 'emails' ? entry?.emails ?? null : entry?.comment ?? '';
           if (current !== expectedValue) throw new ConflictException('The source cell changed. Reload the page before moving it.');
         }
 
         const saved: OpportunityEstimateContact[] = [];
         for (const propertyId of ids) {
-          const values = updates.get(propertyId)!;
+          const { recipientNames, ...values } = updates.get(propertyId)!;
+          const current = currentByProperty.get(propertyId);
+          const effectiveEmails = values.emails ?? current?.emails;
+          const names = current?.recipientNames as Record<string, string> | undefined;
+          const recipients = new Set((effectiveEmails ?? '').toLowerCase().split('\n').filter(Boolean));
+          if (recipientNames && effectiveEmails == null) {
+            const propertyContacts = await tx.propertyContact.findMany({ where: { propertyId }, select: { contact: { select: { email: true } } } });
+            for (const { contact } of propertyContacts) if (contact.email) recipients.add(contact.email.trim().toLowerCase());
+          }
+          if (recipientNames && Object.keys(recipientNames).some(email => !recipients.has(email))) {
+            throw new BadRequestException('A named email address is no longer assigned to that property.');
+          }
+          const data = {
+            ...values,
+            ...(recipientNames || values.emails !== undefined ? {
+              recipientNames: Object.fromEntries(Object.entries({ ...names, ...recipientNames })
+                .filter(([email]) => recipients.has(email))),
+            } : {}),
+          };
           saved.push(await tx.opportunityEstimateContact.upsert({
             where: { propertyId },
-            create: { propertyId, ...values },
-            update: values,
+            create: { propertyId, ...data },
+            update: data,
           }));
         }
         return saved;
