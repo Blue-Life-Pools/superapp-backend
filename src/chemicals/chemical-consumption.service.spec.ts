@@ -2,6 +2,30 @@ import { ChemicalConsumptionService } from './chemical-consumption.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { ConsumptionProperty } from './consumption-property-matching';
 
+describe('Monthly leak marker changes', () => {
+  it('records removal and reactivation without changing the original note', async () => {
+    const historical = { propertyId: 'pool', tags: ['leak', '2026-11'], occurredAt: new Date('2026-11-18T12:00Z') };
+    const notes = [historical];
+    const create = jest.fn(async ({ data }) => { notes.push({ ...data, occurredAt: new Date() }); });
+    const tx = {
+      property: { findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'pool' }) },
+      chemicalFollowUpComment: { findMany: jest.fn().mockResolvedValue(notes), create },
+    };
+    const prisma = { $transaction: jest.fn(async (run) => run(tx)) };
+    const service = new ChemicalConsumptionService(prisma as unknown as PrismaService);
+
+    await expect(service.setLeakMarker('pool', '2026-12', false)).resolves.toEqual({
+      changed: true, marked: false, months: ['2026-11'],
+    });
+    await expect(service.setLeakMarker('pool', '2026-12', false)).resolves.toMatchObject({ changed: false });
+    await expect(service.setLeakMarker('pool', '2026-12', true)).resolves.toMatchObject({ changed: true, marked: true });
+    expect(create.mock.calls.map(([{ data }]) => data.tags)).toEqual([
+      ['leak-marker-off', '2026-12'], ['leak-marker-on', '2026-12'],
+    ]);
+    expect(notes[0]).toEqual(historical);
+  });
+});
+
 describe('Skimmer service locations', () => {
   const home = { id: 'home', name: 'Sample Community', code: null, addressLine1: '100 Main St' };
   const other = { id: 'other', name: 'Sample Community East', code: null, addressLine1: '200 Main St' };
@@ -131,21 +155,29 @@ describe('Home consumption history periods', () => {
     expect(prisma.chemicalConsumptionPeriod.findMany.mock.calls[1][0].where.month).toEqual({ startsWith: '2026-' });
   });
 
-  it('returns leak indicators only for overconsumption properties tagged for the selected month', async () => {
+  it('carries documented leaks forward until removed in a later month', async () => {
     const { service, prisma } = setup([
       { ...period('2026-11'), monthlyFee: 100 },
-      { ...period('2026-12'), monthlyFee: 120 },
+      { ...period('2026-12'), monthlyFee: 110 },
     ]);
-    prisma.chemicalFollowUpComment.findMany.mockResolvedValue([{ propertyId: property.id }]);
+    const historical = { propertyId: property.id, tags: ['leak', '2026-11'], occurredAt: new Date('2026-12-02T00:00Z') };
+    prisma.chemicalFollowUpComment.findMany.mockResolvedValue([historical]);
 
-    expect((await service.list('2026-11')).leakFollowUpPropertyIds).toEqual([property.id]);
+    const december = await service.list('2026-12');
+    expect(december.leakFollowUpPropertyIds).toEqual([property.id]);
+    expect(december.leakHistoryMonths).toEqual({ [property.id]: ['2026-11'] });
     expect(prisma.chemicalFollowUpComment.findMany).toHaveBeenCalledWith({
-      where: { propertyId: { in: [property.id] }, tags: { hasEvery: ['leak', '2026-11'] } },
-      select: { propertyId: true },
-      distinct: ['propertyId'],
+      where: { propertyId: { in: [property.id] }, tags: { hasSome: ['leak', 'fuga', 'leak-marker-on', 'leak-marker-off'] } },
+      select: { propertyId: true, tags: true, occurredAt: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
+
+    prisma.chemicalFollowUpComment.findMany.mockResolvedValue([
+      historical,
+      { ...historical, tags: ['leak-marker-off', '2026-12'] },
+    ]);
     expect((await service.list('2026-12')).leakFollowUpPropertyIds).toEqual([]);
-    expect(prisma.chemicalFollowUpComment.findMany).toHaveBeenCalledTimes(1);
+    expect((await service.list('2026-11')).leakFollowUpPropertyIds).toEqual([property.id]);
   });
 
   it('includes archived months once and preserves uploaded data and saved fees', async () => {

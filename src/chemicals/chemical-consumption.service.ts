@@ -10,11 +10,14 @@ import { companyConsumptionReport, globalCompanyConsumptionReport, companyMaximu
 import { matchConsumptionProperties } from './consumption-property-matching';
 import { consolidateSkimmerLocations } from './consumption-location-consolidation';
 import { productKey, unitKey } from './consumption-products';
+import { leakMarkerOff, leakMarkerOn, leakReviewForMonth, leakReviewTags } from './consumption-leak-review';
 
 const propertySelect = { id: true, name: true, code: true, lifecycleStatus: true, updatedAt: true, waterBodies: true, chemicalFollowUpResolvedAt: true, chemicalFollowUpResolution: true } as const;
 const nameKey = (name: string) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const totalChemicalCost = (chemicals: ReadonlyArray<{ cost: number }>) => chemicals.reduce((sum, chemical) => sum + chemical.cost, 0);
 const chemicalCostPercent = (totalCost: number, monthlyFee: number | null) => monthlyFee && monthlyFee > 0 ? totalCost / monthlyFee * 100 : null;
+const leakNoteSelect = { propertyId: true, tags: true, occurredAt: true } as const;
+const leakNoteOrder = [{ createdAt: 'asc' }, { id: 'asc' }] satisfies Prisma.ChemicalFollowUpCommentOrderByWithRelationInput[];
 
 function technicianCoverage(chemicals: ConsumptionChemicalDto[]) {
   const coverage = new Map<string, { quantity: number; assigned: number }>();
@@ -130,14 +133,45 @@ export class ChemicalConsumptionService {
       followUpModel?.groupBy ? followUpModel.groupBy({ by: ['propertyId'], _count: { _all: true } }) : [],
       !allMonths && overconsumptionPropertyIds.length && followUpModel?.findMany
         ? this.prisma.chemicalFollowUpComment.findMany({
-          where: { propertyId: { in: overconsumptionPropertyIds }, tags: { hasEvery: ['leak', month] } },
-          select: { propertyId: true },
-          distinct: ['propertyId'],
+          where: { propertyId: { in: overconsumptionPropertyIds }, tags: { hasSome: leakReviewTags } },
+          select: leakNoteSelect,
+          orderBy: leakNoteOrder,
         })
         : [],
     ]);
     const followUpCounts = Object.fromEntries(followUps.map((item) => [item.propertyId, item._count._all]));
-    return { properties, periods: presentedPeriods, overconsumptionMonthCounts: Object.fromEntries(overconsumptionMonthCounts), recurringOverconsumption: recurringOverconsumption.map((item) => ({ ...item, followUpCount: followUpCounts[item.propertyId] || 0 })), followUpCounts, leakFollowUpPropertyIds: leakFollowUps.map(({ propertyId }) => propertyId), history: { year: 2025, matchedProperties: history.size, unmatchedProperties: properties.length - history.size, preliminary: true } };
+    const leakNotesByProperty = new Map<string, typeof leakFollowUps>();
+    for (const note of leakFollowUps) {
+      const notes = leakNotesByProperty.get(note.propertyId) ?? [];
+      notes.push(note);
+      leakNotesByProperty.set(note.propertyId, notes);
+    }
+    const leakReviews = [...leakNotesByProperty].map(([id, notes]) => [id, leakReviewForMonth(notes, month)] as const);
+    return { properties, periods: presentedPeriods, overconsumptionMonthCounts: Object.fromEntries(overconsumptionMonthCounts), recurringOverconsumption: recurringOverconsumption.map((item) => ({ ...item, followUpCount: followUpCounts[item.propertyId] || 0 })), followUpCounts, leakFollowUpPropertyIds: leakReviews.filter(([, review]) => review.marked).map(([id]) => id), leakHistoryMonths: Object.fromEntries(leakReviews.map(([id, review]) => [id, review.months])), history: { year: 2025, matchedProperties: history.size, unmatchedProperties: properties.length - history.size, preliminary: true } };
+  }
+
+  async setLeakMarker(propertyId: string, month: string, marked: boolean, user?: AuthenticatedUser) {
+    this.validMonth(month);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.property.findUniqueOrThrow({ where: { id: propertyId, deletedAt: null }, select: { id: true } });
+      const notes = await tx.chemicalFollowUpComment.findMany({
+        where: { propertyId, tags: { hasSome: leakReviewTags } },
+        select: leakNoteSelect,
+        orderBy: leakNoteOrder,
+      });
+      const review = leakReviewForMonth(notes, month);
+      if (review.marked === marked) return { ...review, changed: false };
+      await tx.chemicalFollowUpComment.create({
+        data: {
+          propertyId,
+          authorId: user?.id || null,
+          authorName: user?.name || 'Unknown user',
+          body: `Leak marker ${marked ? 'added' : 'removed'} for ${month}.`,
+          tags: [marked ? leakMarkerOn : leakMarkerOff, month],
+        },
+      });
+      return { ...review, marked, changed: true };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async listFollowUp(propertyId: string) {

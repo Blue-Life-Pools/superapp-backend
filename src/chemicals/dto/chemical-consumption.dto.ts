@@ -76,3 +76,7 @@ export class UpdateChemicalFollowUpCommentDto {
 export class SolveChemicalFollowUpDto {
   @IsString() @MaxLength(10000) solution!: string;
 }
+
+export class SetChemicalLeakMarkerDto {
+  @IsBoolean() marked!: boolean;
+}
