@@ -18,6 +18,44 @@ describe('PropertiesService', () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 
+  it('blocks the same street address regardless of name, status, and street abbreviation', async () => {
+    const client = {
+      id: 'client',
+      name: 'The Ensley Sarasota Apartments',
+      addressLine1: '310 N Cattlemen Rd',
+      city: 'Sarasota',
+      state: 'FL',
+      zipCode: '34232',
+      lifecycleStatus: 'CLIENT',
+    };
+    const lead = {
+      ...client,
+      id: 'lead',
+      name: 'The Ensley',
+      addressLine1: '310 N. Cattlemen Road',
+      lifecycleStatus: 'LEAD',
+    };
+    const create = jest.fn();
+    const update = jest.fn();
+    const service = new PropertiesService({
+      property: {
+        create,
+        update,
+        findMany: jest.fn().mockResolvedValue([client]),
+        findUnique: jest.fn().mockResolvedValue(lead),
+        findFirst: jest.fn().mockResolvedValue(lead),
+      },
+    } as never, {} as never, {} as never);
+
+    await expect(service.create({ ...lead, contacts: [] }, 'Commercial user'))
+      .rejects.toThrow(/address already exists/);
+    await expect(service.update(lead.id, { addressLine1: lead.addressLine1 }))
+      .rejects.toThrow(/address already exists/);
+    await expect(service.restore(lead.id)).rejects.toThrow(/address already exists/);
+    expect(create).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it('persists a water-body-only update including size and gallons', async () => {
     const transaction = {
       property: { update: jest.fn().mockResolvedValue({ id: 'property-1' }) },

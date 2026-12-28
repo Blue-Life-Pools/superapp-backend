@@ -32,6 +32,20 @@ type UploadedProposalFile = {
   originalname: string;
 };
 
+type PropertyAddress = {
+  addressLine1?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zipCode?: string | null;
+};
+
+const streetAliases: Record<string, string> = {
+  avenue: 'ave', boulevard: 'blvd', circle: 'cir', court: 'ct',
+  drive: 'dr', lane: 'ln', place: 'pl', road: 'rd', street: 'st',
+  north: 'n', south: 's', east: 'e', west: 'w',
+  northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw',
+};
+
 @Injectable()
 export class PropertiesService {
   private readonly logger = new Logger(PropertiesService.name);
@@ -50,6 +64,27 @@ export class PropertiesService {
       .replace(/[^a-z0-9]+/g, ' ')
       .trim()
       .replace(/\s+/g, ' ');
+  }
+
+  private samePropertyAddress(first: PropertyAddress, second: PropertyAddress) {
+    const streetKey = (value: string | null | undefined) =>
+      this.normalizePropertyIdentity(value)
+        .split(' ')
+        .map((token) => Object.hasOwn(streetAliases, token) ? streetAliases[token] : token)
+        .join(' ');
+    const street = streetKey(first.addressLine1);
+    const city = this.normalizePropertyIdentity(first.city);
+    const state = this.normalizePropertyIdentity(first.state);
+    const firstZip = this.normalizePropertyIdentity(first.zipCode).split(' ')[0];
+    const secondZip = this.normalizePropertyIdentity(second.zipCode).split(' ')[0];
+    const sameZip = Boolean(firstZip && firstZip === secondZip);
+
+    return Boolean(
+      street && street === streetKey(second.addressLine1) &&
+      city === this.normalizePropertyIdentity(second.city) &&
+      state === this.normalizePropertyIdentity(second.state) &&
+      (sameZip || (city && state && (!firstZip || !secondZip))),
+    );
   }
 
   private sharePointProvisioningError(error: unknown) {
@@ -215,34 +250,14 @@ export class PropertiesService {
       },
     });
     const requestedName = this.normalizePropertyIdentity(propertyData.name);
-    const requestedAddress = this.normalizePropertyIdentity(
-      propertyData.addressLine1,
+    const duplicate = existingProperties.find((property) =>
+      this.normalizePropertyIdentity(property.name) === requestedName ||
+      this.samePropertyAddress(propertyData, property),
     );
-    const requestedCity = this.normalizePropertyIdentity(propertyData.city);
-    const requestedState = this.normalizePropertyIdentity(propertyData.state);
-    const requestedZip = this.normalizePropertyIdentity(propertyData.zipCode);
-    const duplicate = existingProperties.find((property) => {
-      const sameName =
-        this.normalizePropertyIdentity(property.name) === requestedName;
-      const sameAddress =
-        Boolean(requestedAddress && requestedZip) &&
-        this.normalizePropertyIdentity(property.addressLine1) ===
-          requestedAddress &&
-        this.normalizePropertyIdentity(property.city) === requestedCity &&
-        this.normalizePropertyIdentity(property.state) === requestedState &&
-        this.normalizePropertyIdentity(property.zipCode) === requestedZip;
-      return sameName || sameAddress;
-    });
 
     if (duplicate) {
-      const duplicateAddress =
-        Boolean(requestedAddress && requestedZip) &&
-        this.normalizePropertyIdentity(duplicate.addressLine1) === requestedAddress &&
-        this.normalizePropertyIdentity(duplicate.city) === requestedCity &&
-        this.normalizePropertyIdentity(duplicate.state) === requestedState &&
-        this.normalizePropertyIdentity(duplicate.zipCode) === requestedZip;
       throw new BadRequestException(
-        duplicateAddress
+        this.samePropertyAddress(propertyData, duplicate)
           ? `A property with this address already exists: "${duplicate.name}". Open the existing record instead of creating a duplicate.`
           : duplicate.deletedAt
             ? `A deleted property named "${duplicate.name}" already exists. Restore that record instead of creating a duplicate.`
@@ -876,21 +891,19 @@ export class PropertiesService {
     const identityFields = ['name', 'addressLine1', 'city', 'state', 'zipCode'] as const;
     if (identityFields.some((field) => propertyData[field] !== undefined)) {
       const candidateName = propertyData.name ?? existing.name;
-      const candidateAddress = propertyData.addressLine1 ?? existing.addressLine1;
-      const candidateCity = propertyData.city ?? existing.city;
-      const candidateState = propertyData.state ?? existing.state;
-      const candidateZip = propertyData.zipCode ?? existing.zipCode;
+      const candidateAddress = {
+        addressLine1: propertyData.addressLine1 ?? existing.addressLine1,
+        city: propertyData.city ?? existing.city,
+        state: propertyData.state ?? existing.state,
+        zipCode: propertyData.zipCode ?? existing.zipCode,
+      };
       const peers = await this.prisma.property.findMany({
         where: { id: { not: id }, deletedAt: null },
         select: { name: true, addressLine1: true, city: true, state: true, zipCode: true },
       });
       const duplicatePeer = peers.find((property) =>
         this.normalizePropertyIdentity(property.name) === this.normalizePropertyIdentity(candidateName) ||
-        (Boolean(this.normalizePropertyIdentity(candidateAddress) && this.normalizePropertyIdentity(candidateZip)) &&
-          this.normalizePropertyIdentity(property.addressLine1) === this.normalizePropertyIdentity(candidateAddress) &&
-          this.normalizePropertyIdentity(property.city) === this.normalizePropertyIdentity(candidateCity) &&
-          this.normalizePropertyIdentity(property.state) === this.normalizePropertyIdentity(candidateState) &&
-          this.normalizePropertyIdentity(property.zipCode) === this.normalizePropertyIdentity(candidateZip)),
+        this.samePropertyAddress(candidateAddress, property),
       );
       if (duplicatePeer) {
         throw new BadRequestException(
@@ -1092,6 +1105,19 @@ export class PropertiesService {
     if (!existing) {
       throw new NotFoundException(
         `No se encontró la propiedad eliminada con id ${id}`,
+      );
+    }
+
+    const activeProperties = await this.prisma.property.findMany({
+      where: { deletedAt: null },
+      select: { name: true, addressLine1: true, city: true, state: true, zipCode: true },
+    });
+    const duplicate = activeProperties.find((property) =>
+      this.samePropertyAddress(existing, property),
+    );
+    if (duplicate) {
+      throw new BadRequestException(
+        `A property with this address already exists: "${duplicate.name}". Open the existing record instead of restoring a duplicate.`,
       );
     }
 
