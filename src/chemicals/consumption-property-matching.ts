@@ -1,7 +1,7 @@
-type Property = { id: string; name: string; code: string | null; addressLine1?: string | null; city?: string | null; state?: string | null };
+export type ConsumptionProperty = { id: string; name: string; code: string | null; addressLine1?: string | null; city?: string | null; state?: string | null };
 type ImportRow = { propertyName: string; propertyId?: string; code?: string; addressLine1?: string };
 const key = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
-function addressKey(value: string, property: Property) {
+export function addressKey(value: string, property: ConsumptionProperty) {
   let address = value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[.,]/g, ' ').trim();
   address = address.replace(/\s+\d{5}(?:-\d{4})?$/, '').trim();
   for (const suffix of [property.state, property.city]) {
@@ -13,7 +13,7 @@ function addressKey(value: string, property: Property) {
   return address.split(/\s+/).map((token) => aliases[token] || token).join('');
 }
 
-export function matchConsumptionProperties<T extends Property>(properties: T[], row: ImportRow): T[] {
+export function matchConsumptionProperties<T extends ConsumptionProperty>(properties: T[], row: ImportRow): T[] {
   if (row.propertyId) return properties.filter((property) => property.id === row.propertyId);
   const exactCode = row.code ? properties.filter((property) => property.code === row.code) : [];
   if (exactCode.length) return exactCode;

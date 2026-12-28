@@ -1,5 +1,57 @@
 import { ChemicalConsumptionService } from './chemical-consumption.service';
 import { PrismaService } from '../prisma/prisma.service';
+import type { ConsumptionProperty } from './consumption-property-matching';
+
+describe('Skimmer service locations', () => {
+  const home = { id: 'home', name: 'Sample Community', code: null, addressLine1: '100 Main St' };
+  const other = { id: 'other', name: 'Sample Community East', code: null, addressLine1: '200 Main St' };
+  const location = (addressLine1: string, name: string, quantity: number, date: string) => ({
+    propertyName: home.name,
+    addressLine1,
+    chemicals: [{
+      name, unit: 'GAL', quantity, cost: quantity * 2,
+      technicians: [{ name: 'Sample Technician', quantity, cost: quantity * 2, serviceDates: [date] }],
+    }],
+  });
+  const rows = [
+    location('100 Main St', 'Liquid', 5, '2026-11-01'),
+    location('200 Main St', 'Liquid Chlorine', 3, '2026-11-02'),
+  ];
+  const report = { month: '2026-11', sourceName: 'skimmer.pdf', rows };
+
+  function setup(properties: ConsumptionProperty[] = [home]) {
+    const period = { findMany: jest.fn().mockResolvedValue([]), upsert: jest.fn() };
+    const prisma = {
+      property: { findMany: jest.fn().mockResolvedValue(properties) },
+      chemicalConsumptionPeriod: period,
+      $transaction: jest.fn().mockImplementation(async (run) => run({ chemicalConsumptionPeriod: period })),
+    };
+    return { service: new ChemicalConsumptionService(prisma as unknown as PrismaService), period };
+  }
+
+  it('combines distinct addresses under one Home record and saves one monthly total', async () => {
+    const { service, period } = setup([{ ...home, addressLine1: null }]);
+    const preview = await service.preview(report);
+    expect(preview).toHaveLength(1);
+    expect(preview[0]).toMatchObject({ propertyId: home.id, status: 'MATCHED', chemicals: [{
+      name: 'Liquid', unit: 'GAL', quantity: 8, cost: 16,
+      technicians: [{ name: 'Sample Technician', quantity: 8, cost: 16, serviceDates: ['2026-11-01', '2026-11-02'] }],
+    }] });
+    await expect(service.import(report)).resolves.toEqual({ imported: 1, skipped: 0 });
+    expect(period.upsert).toHaveBeenCalledTimes(1);
+    expect(period.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { propertyId_month: { month: report.month, propertyId: home.id } },
+      update: { sourceName: report.sourceName, chemicals: preview[0].chemicals },
+    }));
+  });
+
+  it('keeps different Home matches and copies of the same address separate', async () => {
+    const { service } = setup([home, other]);
+    expect((await service.preview(report)).map((row) => row.matchedProperty?.id)).toEqual(['home', 'other']);
+    const sameAddress = { ...report, rows: [rows[0], { ...rows[1], addressLine1: '100 Main Street' }] };
+    await expect(service.import(sameAddress)).rejects.toThrow('more than one total for the same property');
+  });
+});
 
 describe('Skimmer replacement imports', () => {
   const month = '2026-10';

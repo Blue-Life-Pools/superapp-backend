@@ -8,6 +8,7 @@ import { historicalChemicals, historicalRange, matchConsumptionHistory } from '.
 import type { HistoryProperty } from './consumption-history.types';
 import { companyConsumptionReport, globalCompanyConsumptionReport, companyMaximumBaseProperties } from './consumption-company-report';
 import { matchConsumptionProperties } from './consumption-property-matching';
+import { consolidateSkimmerLocations } from './consumption-location-consolidation';
 import { productKey, unitKey } from './consumption-products';
 
 const propertySelect = { id: true, name: true, code: true, lifecycleStatus: true, updatedAt: true, waterBodies: true, chemicalFollowUpResolvedAt: true, chemicalFollowUpResolution: true } as const;
@@ -196,8 +197,9 @@ export class ChemicalConsumptionService {
     this.validMonth(data.month);
     const properties = await this.prisma.property.findMany({ where: { deletedAt: null }, select: { id: true, name: true, code: true, addressLine1: true, city: true, state: true } });
     const periods = await this.prisma.chemicalConsumptionPeriod.findMany({ where: { month: data.month }, select: { propertyId: true, sourceName: true, feeSource: true } });
-    return data.rows.map((row) => {
-      const matches = matchConsumptionProperties(properties, row);
+    const entries = data.rows.map((row) => ({ row, matches: matchConsumptionProperties(properties, row) }));
+    const locations = /\.pdf$/i.test(data.sourceName.trim()) ? consolidateSkimmerLocations(entries, properties) : entries;
+    return locations.map(({ row, matches }) => {
       const property = matches.length === 1 ? matches[0] : null;
       const previous = periods.find((period) => period.propertyId === property?.id);
       return { ...row, matchedProperty: property, status: !property ? matches.length > 1 ? 'AMBIGUOUS' : 'UNMATCHED' : 'MATCHED', existing: Boolean(previous && ((row.chemicals !== undefined && previous.sourceName) || (row.monthlyFee !== undefined && previous.feeSource))) };
