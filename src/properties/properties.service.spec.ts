@@ -1,6 +1,29 @@
 import { PropertiesService } from './properties.service';
+import { Prisma } from '@prisma/client';
+
+const editor = { id: 'commercial-user', name: 'Commercial User', email: 'commercial@example.test' };
 
 describe('PropertiesService', () => {
+  it('ties the audit entry to a version-checked property write', async () => {
+    const updatedAt = new Date('2026-12-29T15:00:00.000Z');
+    const update = jest.fn().mockRejectedValue(new Prisma.PrismaClientKnownRequestError('Stale write', {
+      code: 'P2025', clientVersion: 'test',
+    }));
+    const findUnique = jest.fn().mockResolvedValue({ id: 'property-1' });
+    const service = new PropertiesService({ property: { update, findUnique } } as never, {} as never, {} as never);
+
+    await expect(service.update('property-1', {
+      propertyType: 'RESIDENTIAL', expectedUpdatedAt: updatedAt.toISOString(),
+    }, editor)).rejects.toThrow('This property changed elsewhere.');
+    expect(update).toHaveBeenCalledWith({
+      where: { id: 'property-1', deletedAt: null, updatedAt },
+      data: {
+        propertyType: 'RESIDENTIAL',
+        changes: { create: { userId: editor.id, userName: editor.name, userEmail: editor.email, fields: ['propertyType'] } },
+      },
+    });
+  });
+
   it('creates a registration alert in the same write as a new property', async () => {
     const create = jest.fn().mockResolvedValue({ id: 'property-1' });
     const findMany = jest.fn().mockResolvedValue([]);
@@ -49,7 +72,7 @@ describe('PropertiesService', () => {
 
     await expect(service.create({ ...lead, contacts: [] }, 'Commercial user'))
       .rejects.toThrow(/address already exists/);
-    await expect(service.update(lead.id, { addressLine1: lead.addressLine1 }))
+    await expect(service.update(lead.id, { addressLine1: lead.addressLine1 }, editor))
       .rejects.toThrow(/address already exists/);
     await expect(service.restore(lead.id)).rejects.toThrow(/address already exists/);
     expect(create).not.toHaveBeenCalled();
@@ -109,8 +132,13 @@ describe('PropertiesService', () => {
           active: true,
         },
       ],
-    });
+    }, editor);
 
+    expect(transaction.property.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        changes: { create: { userId: editor.id, userName: editor.name, userEmail: editor.email, fields: ['waterBodies'] } },
+      }),
+    }));
     expect(transaction.waterBody.deleteMany).toHaveBeenCalledWith({
       where: { propertyId: 'property-1' },
     });

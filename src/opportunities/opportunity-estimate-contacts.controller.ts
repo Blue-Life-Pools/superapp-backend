@@ -1,7 +1,8 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, Header, NotFoundException, Param, ParseUUIDPipe, Patch } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Header, NotFoundException, Param, ParseUUIDPipe, Patch, Req } from '@nestjs/common';
 import { Prisma, type OpportunityEstimateContact } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsEmail, IsIn, IsISO8601, IsOptional, IsString, IsUUID, MaxLength, ValidateNested, isEmail } from 'class-validator';
+import type { AuthenticatedRequest } from '../auth/auth.guard';
 import { Roles } from '../auth/auth.decorators';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -109,7 +110,7 @@ export class OpportunityEstimateContactsController {
 
   @Patch('properties/:propertyId/estimate-approvers')
   @Roles('COMMERCIAL')
-  async savePropertyApprovers(@Param('propertyId', ParseUUIDPipe) propertyId: string, @Body() body: PropertyEstimateApproversDto) {
+  async savePropertyApprovers(@Param('propertyId', ParseUUIDPipe) propertyId: string, @Body() body: PropertyEstimateApproversDto, @Req() request: AuthenticatedRequest) {
     const recipients = body.recipients.map(({ email, name }) => ({ email: email.trim(), name: name.trim() }));
     if (new Set(recipients.map(({ email }) => email.toLowerCase())).size !== recipients.length) {
       throw new BadRequestException('Each email address may appear only once.');
@@ -118,16 +119,16 @@ export class OpportunityEstimateContactsController {
       { propertyId, field: 'emails', value: recipients.map(({ email }) => email).join('\n') },
       { propertyId, field: 'names', value: JSON.stringify(Object.fromEntries(recipients.map(({ email, name }) => [email, name]))) },
       { propertyId, field: 'comment', value: body.comment },
-    ], { source: body.source, expectedUpdatedAt: body.expectedUpdatedAt ?? null });
+    ], request.appUser!, { source: body.source, expectedUpdatedAt: body.expectedUpdatedAt ?? null });
     return saved;
   }
 
   @Patch('opportunities/estimate-contacts')
-  save(@Body() body: EstimateContactEditsDto) {
-    return this.saveCells(body.cells);
+  save(@Body() body: EstimateContactEditsDto, @Req() request: AuthenticatedRequest) {
+    return this.saveCells(body.cells, request.appUser!);
   }
 
-  private async saveCells(cells: EstimateContactCellDto[], profile?: { source: 'HOME' | 'COMMERCIAL'; expectedUpdatedAt: string | null }) {
+  private async saveCells(cells: EstimateContactCellDto[], user: { id: string; name: string; email: string }, profile?: { source: 'HOME' | 'COMMERCIAL'; expectedUpdatedAt: string | null }) {
     const updates = new Map<string, CellUpdate>();
     for (const { propertyId, field, value } of cells) {
       const update = updates.get(propertyId) ?? {};
@@ -191,6 +192,9 @@ export class OpportunityEstimateContactsController {
             create: { propertyId, ...data },
             update: data,
           }));
+          await tx.propertyChange.create({
+            data: { propertyId, userId: user.id, userName: user.name, userEmail: user.email, fields: ['estimateApprovers'] },
+          });
         }
         return saved;
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });

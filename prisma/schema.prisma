@@ -45,6 +45,7 @@ model Property {
   reportIncidents        ReportIncident[]
   complaints             Complaint[]
   qualityInspections     QualityInspection[]
+  changes                PropertyChange[]
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
   legacySource           String?
@@ -67,6 +68,19 @@ model Property {
   chemicalFollowUpResolvedBy AppUser? @relation("ChemicalFollowUpResolvers", fields: [chemicalFollowUpResolvedById], references: [id], onDelete: SetNull)
 
   @@index([lifecycleStatus])
+}
+
+model PropertyChange {
+  id          String   @id @default(uuid())
+  propertyId  String
+  property    Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  userId      String
+  userName    String
+  userEmail   String
+  fields      String[]
+  changedAt   DateTime @default(now())
+
+  @@index([propertyId, changedAt, id])
 }
 
 model OpportunityEstimateContact {

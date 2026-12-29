@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
   BadGatewayException,
@@ -864,8 +865,21 @@ export class PropertiesService {
     });
   }
 
-  async update(id: string, data: UpdatePropertyDto) {
-    const { contacts, waterBodies, managementCompanyName, serviceStartDate, ...propertyData } =
+  async changes(id: string, cursor?: string) {
+    const pageSize = 20;
+    const changes = await this.prisma.propertyChange.findMany({
+      where: { propertyId: id, property: { deletedAt: null } },
+      orderBy: [{ changedAt: 'desc' }, { id: 'desc' }],
+      ...(cursor ? { cursor: { id: cursor, propertyId: id }, skip: 1 } : {}),
+      take: pageSize + 1,
+      select: { id: true, userName: true, userEmail: true, fields: true, changedAt: true },
+    });
+    const entries = changes.slice(0, pageSize);
+    return { entries, nextCursor: changes.length > pageSize ? entries[pageSize - 1].id : null };
+  }
+
+  async update(id: string, data: UpdatePropertyDto, user: { id: string; name: string; email: string }) {
+    const { contacts, waterBodies, managementCompanyName, serviceStartDate, expectedUpdatedAt, ...propertyData } =
       data;
     const serviceStartUpdate = serviceStartDate === undefined ? {} : {
       serviceStartDate: serviceStartDate === null ? null : new Date(`${serviceStartDate}T00:00:00.000Z`),
@@ -912,28 +926,40 @@ export class PropertiesService {
       }
     }
 
-    if (contacts === undefined && waterBodies === undefined) {
-      return this.prisma.property.update({
-        where: { id },
-        data: {
-          ...propertyData,
-          ...serviceStartUpdate,
-          ...sharePointLinkUpdate,
-          ...(managementCompanyName !== undefined
-            ? normalizedManagementCompanyName
-              ? {
-                  managementCompany: {
-                    connectOrCreate: {
-                      where: { name: normalizedManagementCompanyName },
-                      create: { name: normalizedManagementCompanyName },
-                    },
-                  },
-                }
-              : { managementCompany: { disconnect: true } }
-            : {}),
-        },
-      });
-    }
+    const fields = Object.entries(data)
+      .filter(([field, value]) => value !== undefined && field !== 'formattedAddress' && field !== 'expectedUpdatedAt')
+      .map(([field]) => field);
+    const update: Prisma.PropertyUpdateInput = {
+      ...propertyData,
+      ...serviceStartUpdate,
+      ...sharePointLinkUpdate,
+      ...(managementCompanyName !== undefined ? {
+        managementCompany: normalizedManagementCompanyName ? {
+          connectOrCreate: {
+            where: { name: normalizedManagementCompanyName },
+            create: { name: normalizedManagementCompanyName },
+          },
+        } : { disconnect: true },
+      } : {}),
+      ...(fields.length ? {
+        changes: { create: { userId: user.id, userName: user.name, userEmail: user.email, fields } },
+      } : {}),
+    };
+    const saveProperty = async (db: Pick<Prisma.TransactionClient, 'property'>) => {
+      try {
+        return await db.property.update({
+          where: { id, deletedAt: null, ...(expectedUpdatedAt ? { updatedAt: new Date(expectedUpdatedAt) } : {}) },
+          data: update,
+          ...(managementCompanyName !== undefined ? { include: { managementCompany: true } } : {}),
+        });
+      } catch (error) {
+        if (expectedUpdatedAt && error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+          throw new ConflictException('This property changed elsewhere. Reopen the record and try again.');
+        }
+        throw error;
+      }
+    };
+    if (contacts === undefined && waterBodies === undefined) return saveProperty(this.prisma);
 
     if (contacts !== undefined) {
       const normalizedEmails = contacts.map((contact) =>
@@ -973,26 +999,7 @@ export class PropertiesService {
     }
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.property.update({
-        where: { id },
-        data: {
-          ...propertyData,
-          ...serviceStartUpdate,
-          ...sharePointLinkUpdate,
-          ...(managementCompanyName !== undefined
-            ? normalizedManagementCompanyName
-              ? {
-                  managementCompany: {
-                    connectOrCreate: {
-                      where: { name: normalizedManagementCompanyName },
-                      create: { name: normalizedManagementCompanyName },
-                    },
-                  },
-                }
-              : { managementCompany: { disconnect: true } }
-            : {}),
-        },
-      });
+      await saveProperty(tx);
 
       if (contacts !== undefined) {
         await tx.propertyContact.deleteMany({

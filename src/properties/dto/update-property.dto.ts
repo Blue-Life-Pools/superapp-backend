@@ -12,6 +12,10 @@ class UpdateWaterBodyDto extends CreateWaterBodyDto {
 
 export class UpdatePropertyDto extends PartialType(OmitType(CreatePropertyDto, ['waterBodies'] as const)) {
   @IsOptional()
+  @IsDateString({ strict: true, strictSeparator: true })
+  expectedUpdatedAt?: string;
+
+  @IsOptional()
   @IsDateString({ strict: true })
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Service start date must use YYYY-MM-DD.' })
   serviceStartDate?: string | null;

@@ -11,6 +11,7 @@ import {
   Patch,
   ParseUUIDPipe,
   Post,
+  Query,
   Req,
   UploadedFile,
   UseInterceptors,
@@ -89,6 +90,13 @@ export class PropertiesController {
     return this.propertiesService.findOne(id);
   }
 
+  @Get(':id/changes')
+  @Roles('COMMERCIAL')
+  @Header('Cache-Control', 'private, no-store')
+  changes(@Param('id', ParseUUIDPipe) id: string, @Query('cursor', new ParseUUIDPipe({ optional: true })) cursor?: string) {
+    return this.propertiesService.changes(id, cursor);
+  }
+
   @Post()
   @Roles('COMMERCIAL')
   create(@Body() data: CreatePropertyDto, @Req() request: AuthenticatedRequest) {
@@ -100,7 +108,7 @@ export class PropertiesController {
   @Roles('COMMERCIAL')
   update(@Param('id') id: string, @Body() data: UpdatePropertyDto, @Req() request: AuthenticatedRequest) {
     if (data.sku !== undefined) this.requireSkuEditor(request);
-    return this.propertiesService.update(id, data);
+    return this.propertiesService.update(id, data, request.appUser!);
   }
 
   private requireSkuEditor(request: AuthenticatedRequest) {
