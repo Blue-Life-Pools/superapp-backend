@@ -865,19 +865,6 @@ export class PropertiesService {
     });
   }
 
-  async changes(id: string, cursor?: string) {
-    const pageSize = 20;
-    const changes = await this.prisma.propertyChange.findMany({
-      where: { propertyId: id, property: { deletedAt: null } },
-      orderBy: [{ changedAt: 'desc' }, { id: 'desc' }],
-      ...(cursor ? { cursor: { id: cursor, propertyId: id }, skip: 1 } : {}),
-      take: pageSize + 1,
-      select: { id: true, userName: true, userEmail: true, fields: true, changedAt: true },
-    });
-    const entries = changes.slice(0, pageSize);
-    return { entries, nextCursor: changes.length > pageSize ? entries[pageSize - 1].id : null };
-  }
-
   async update(id: string, data: UpdatePropertyDto, user: { id: string; name: string; email: string }) {
     const { contacts, waterBodies, managementCompanyName, serviceStartDate, expectedUpdatedAt, ...propertyData } =
       data;
