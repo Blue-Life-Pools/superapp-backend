@@ -55,6 +55,8 @@ model Property {
   lifecycleStatus        String             @default("LEAD")
   quickbooksCustomerId   String?
   serviceStartDate       DateTime?
+  terminationNoticeDate  DateTime?          @db.Date
+  lastServiceDate        DateTime?          @db.Date
   regularMaintenanceData Json?
   deletedAt              DateTime?
   quickbooksEstimates    QuickBooksEstimate[]

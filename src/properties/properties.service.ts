@@ -866,7 +866,7 @@ export class PropertiesService {
   }
 
   async update(id: string, data: UpdatePropertyDto, user: { id: string; name: string; email: string }) {
-    const { contacts, waterBodies, managementCompanyName, serviceStartDate, expectedUpdatedAt, ...propertyData } =
+    const { contacts, waterBodies, managementCompanyName, serviceStartDate, terminationNoticeDate, lastServiceDate, expectedUpdatedAt, ...propertyData } =
       data;
     const serviceStartUpdate = serviceStartDate === undefined ? {} : {
       serviceStartDate: serviceStartDate === null ? null : new Date(`${serviceStartDate}T00:00:00.000Z`),
@@ -913,12 +913,24 @@ export class PropertiesService {
       }
     }
 
-    const fields = Object.entries(data)
+    const serviceEndUpdate: { terminationNoticeDate?: Date | null; lastServiceDate?: Date | null } = {};
+    if (terminationNoticeDate !== undefined) {
+      serviceEndUpdate.terminationNoticeDate = terminationNoticeDate === null ? null : new Date(`${terminationNoticeDate}T00:00:00.000Z`);
+    }
+    if (lastServiceDate !== undefined) {
+      serviceEndUpdate.lastServiceDate = lastServiceDate === null ? null : new Date(`${lastServiceDate}T00:00:00.000Z`);
+    } else if (serviceEndUpdate.terminationNoticeDate && existing.lastServiceDate == null) {
+      const suggestedDate = new Date(serviceEndUpdate.terminationNoticeDate);
+      suggestedDate.setUTCDate(suggestedDate.getUTCDate() + 30);
+      serviceEndUpdate.lastServiceDate = suggestedDate;
+    }
+    const fields = Object.entries({ ...data, ...serviceEndUpdate })
       .filter(([field, value]) => value !== undefined && field !== 'formattedAddress' && field !== 'expectedUpdatedAt')
       .map(([field]) => field);
     const update: Prisma.PropertyUpdateInput = {
       ...propertyData,
       ...serviceStartUpdate,
+      ...serviceEndUpdate,
       ...sharePointLinkUpdate,
       ...(managementCompanyName !== undefined ? {
         managementCompany: normalizedManagementCompanyName ? {
@@ -932,15 +944,17 @@ export class PropertiesService {
         changes: { create: { userId: user.id, userName: user.name, userEmail: user.email, fields } },
       } : {}),
     };
+    const expectedVersion = expectedUpdatedAt ? new Date(expectedUpdatedAt)
+      : Object.keys(serviceEndUpdate).length ? existing.updatedAt : undefined;
     const saveProperty = async (db: Pick<Prisma.TransactionClient, 'property'>) => {
       try {
         return await db.property.update({
-          where: { id, deletedAt: null, ...(expectedUpdatedAt ? { updatedAt: new Date(expectedUpdatedAt) } : {}) },
+          where: { id, deletedAt: null, ...(expectedVersion ? { updatedAt: expectedVersion } : {}) },
           data: update,
           ...(managementCompanyName !== undefined ? { include: { managementCompany: true } } : {}),
         });
       } catch (error) {
-        if (expectedUpdatedAt && error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        if (expectedVersion && error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
           throw new ConflictException('This property changed elsewhere. Reopen the record and try again.');
         }
         throw error;

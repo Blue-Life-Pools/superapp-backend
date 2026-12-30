@@ -21,6 +21,16 @@ export class UpdatePropertyDto extends PartialType(OmitType(CreatePropertyDto, [
   serviceStartDate?: string | null;
 
   @IsOptional()
+  @IsDateString({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Termination notice date must use YYYY-MM-DD.' })
+  terminationNoticeDate?: string | null;
+
+  @IsOptional()
+  @IsDateString({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Last service date must use YYYY-MM-DD.' })
+  lastServiceDate?: string | null;
+
+  @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => UpdateWaterBodyDto)
