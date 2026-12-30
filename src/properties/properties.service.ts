@@ -160,6 +160,36 @@ export class PropertiesService {
     });
   }
 
+  async serviceMovements(month?: string) {
+    if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month.startsWith('0000')) {
+      throw new BadRequestException('Select a valid month in YYYY-MM format.');
+    }
+    const from = new Date(`${month}-01T00:00:00.000Z`);
+    const before = new Date(from);
+    before.setUTCMonth(before.getUTCMonth() + 1);
+    const period = { gte: from, lt: before };
+    const properties = await this.prisma.property.findMany({
+      where: {
+        deletedAt: null,
+        OR: [{ serviceStartDate: period }, { lastServiceDate: period }],
+      },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true, name: true, serviceStartDate: true, lastServiceDate: true,
+        chemicalConsumptionPeriods: { where: { month }, select: { monthlyFee: true } },
+      },
+    });
+    const movements = properties.flatMap(property => {
+      const fee = property.chemicalConsumptionPeriods[0]?.monthlyFee;
+      const account = { propertyId: property.id, name: property.name, monthlyFee: fee == null ? null : Number(fee) };
+      const dates = [['START', property.serviceStartDate], ['END', property.lastServiceDate]] as const;
+      return dates.flatMap(([type, date]) => date && date >= from && date < before
+        ? [{ ...account, type, date: date.toISOString().slice(0, 10) }]
+        : []);
+    });
+    return { month, movements };
+  }
+
   async proposalContext(id: string) {
     const property = await this.prisma.property.findFirst({ where: { id, deletedAt: null }, select: { id: true } });
     if (!property) throw new NotFoundException('Property not found');

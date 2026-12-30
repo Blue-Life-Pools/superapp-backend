@@ -11,6 +11,7 @@ import {
   Patch,
   ParseUUIDPipe,
   Post,
+  Query,
   Req,
   UploadedFile,
   UseInterceptors,
@@ -43,6 +44,13 @@ export class PropertiesController {
   @Get()
   findAll() {
     return this.propertiesService.findAll();
+  }
+
+  @Get('service-movements')
+  @Roles('COMMERCIAL')
+  @Header('Cache-Control', 'private, no-store')
+  serviceMovements(@Query('month') month?: string) {
+    return this.propertiesService.serviceMovements(month);
   }
 
   @Get('deleted')

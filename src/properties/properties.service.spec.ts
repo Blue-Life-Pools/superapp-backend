@@ -4,6 +4,34 @@ import { Prisma } from '@prisma/client';
 const editor = { id: 'commercial-user', name: 'Commercial User', email: 'commercial@example.test' };
 
 describe('PropertiesService', () => {
+  it('reports each start and last-service movement with the fee for the selected month', async () => {
+    const day = (date: string) => new Date(`${date}T00:00:00Z`);
+    const findMany = jest.fn().mockResolvedValue([
+      { id: 'both', name: 'Both', serviceStartDate: day('2026-10-01'), lastServiceDate: day('2026-10-31'),
+        chemicalConsumptionPeriods: [{ monthlyFee: '300.50' }] },
+      { id: 'end', name: 'End', serviceStartDate: day('2026-09-30'), lastServiceDate: day('2026-10-02'),
+        chemicalConsumptionPeriods: [] },
+      { id: 'start', name: 'Start', serviceStartDate: day('2026-10-15'), lastServiceDate: day('2026-11-01'),
+        chemicalConsumptionPeriods: [{ monthlyFee: '0.00' }] },
+    ]);
+    const service = new PropertiesService({ property: { findMany } } as never, {} as never, {} as never);
+    const period = { gte: day('2026-10-01'), lt: day('2026-11-01') };
+    await expect(service.serviceMovements('2026-10')).resolves.toEqual({
+      month: '2026-10',
+      movements: [
+        { type: 'START', propertyId: 'both', name: 'Both', date: '2026-10-01', monthlyFee: 300.5 },
+        { type: 'END', propertyId: 'both', name: 'Both', date: '2026-10-31', monthlyFee: 300.5 },
+        { type: 'END', propertyId: 'end', name: 'End', date: '2026-10-02', monthlyFee: null },
+        { type: 'START', propertyId: 'start', name: 'Start', date: '2026-10-15', monthlyFee: 0 },
+      ],
+    });
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { deletedAt: null, OR: [{ serviceStartDate: period }, { lastServiceDate: period }] },
+      select: expect.objectContaining({ chemicalConsumptionPeriods: { where: { month: '2026-10' }, select: { monthlyFee: true } } }),
+    }));
+    await expect(service.serviceMovements('2026-13')).rejects.toThrow('Select a valid month');
+  });
+
   it('ties the audit entry to a version-checked property write', async () => {
     const updatedAt = new Date('2026-12-29T15:00:00.000Z');
     const update = jest.fn().mockRejectedValue(new Prisma.PrismaClientKnownRequestError('Stale write', {
