@@ -209,6 +209,7 @@ export class PropertiesService {
     const properties = await this.prisma.property.findMany({
       where: {
         deletedAt: null,
+        propertyType: 'COMMERCIAL',
         OR: [{ serviceStartDate: period }, { lastServiceDate: period }],
       },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],

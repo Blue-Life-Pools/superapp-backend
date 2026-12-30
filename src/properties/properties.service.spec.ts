@@ -42,7 +42,7 @@ describe('PropertiesService', () => {
     await expect(service.latestMonthlyFee('property')).resolves.toEqual({ fee: null });
   });
 
-  it('reports each start and last-service movement with the fee for the selected month', async () => {
+  it('reports commercial starts and last-service movements with the fee for the selected month', async () => {
     const day = (date: string) => new Date(`${date}T00:00:00Z`);
     const findMany = jest.fn().mockResolvedValue([
       { id: 'both', name: 'Both', serviceStartDate: day('2026-10-01'), lastServiceDate: day('2026-10-31'),
@@ -64,7 +64,7 @@ describe('PropertiesService', () => {
       ],
     });
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { deletedAt: null, OR: [{ serviceStartDate: period }, { lastServiceDate: period }] },
+      where: { deletedAt: null, propertyType: 'COMMERCIAL', OR: [{ serviceStartDate: period }, { lastServiceDate: period }] },
       select: expect.objectContaining({ chemicalConsumptionPeriods: { where: { month: '2026-10' }, select: { monthlyFee: true } } }),
     }));
     await expect(service.serviceMovements('2026-13')).rejects.toThrow('Select a valid month');
