@@ -22,6 +22,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { PropertiesService } from './properties.service';
 import { CreatePropertyDto } from './dto/create-property.dto';
 import { UpdatePropertyDto } from './dto/update-property.dto';
+import { PropertyMonthlyFeeQueryDto, UpdatePropertyMonthlyFeeDto } from './dto/property-monthly-fee.dto';
 import { CreateSalesActivityDto } from './dto/create-sales-activity.dto';
 import { CreateProposalFollowUpDto } from './dto/create-proposal-follow-up.dto';
 import { UpdateSalesActivityStatusDto } from './dto/update-sales-activity-status.dto';
@@ -74,8 +75,14 @@ export class PropertiesController {
   @Get(':id/monthly-fee')
   @Roles('COMMERCIAL', 'CHEMICALS')
   @Header('Cache-Control', 'private, no-store')
-  latestMonthlyFee(@Param('id', ParseUUIDPipe) id: string) {
-    return this.propertiesService.latestMonthlyFee(id);
+  latestMonthlyFee(@Param('id', ParseUUIDPipe) id: string, @Query() query: PropertyMonthlyFeeQueryDto) {
+    return this.propertiesService.latestMonthlyFee(id, query.month);
+  }
+
+  @Patch(':id/monthly-fee')
+  @Roles('COMMERCIAL', 'CHEMICALS')
+  updateMonthlyFee(@Param('id', ParseUUIDPipe) id: string, @Body() data: UpdatePropertyMonthlyFeeDto, @Req() request: AuthenticatedRequest) {
+    return this.propertiesService.updateMonthlyFee(id, data, request.appUser!);
   }
 
   @Post(':id/proposal-chemical-estimate')

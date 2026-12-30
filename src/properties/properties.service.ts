@@ -11,6 +11,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePropertyDto } from './dto/create-property.dto';
 import { UpdatePropertyDto } from './dto/update-property.dto';
+import type { UpdatePropertyMonthlyFeeDto } from './dto/property-monthly-fee.dto';
 import { SharePointService } from '../sharepoint/sharepoint.service';
 import { CreateSalesActivityDto } from './dto/create-sales-activity.dto';
 import { CreateProposalFollowUpDto } from './dto/create-proposal-follow-up.dto';
@@ -160,13 +161,41 @@ export class PropertiesService {
     });
   }
 
-  async latestMonthlyFee(propertyId: string) {
+  async latestMonthlyFee(propertyId: string, month?: string) {
     const period = await this.prisma.chemicalConsumptionPeriod.findFirst({
-      where: { propertyId, property: { deletedAt: null }, monthlyFee: { not: null } },
+      where: { propertyId, property: { deletedAt: null }, monthlyFee: { not: null }, ...(month ? { month } : {}) },
       orderBy: { month: 'desc' },
       select: { month: true, monthlyFee: true },
     });
     return { fee: period?.monthlyFee == null ? null : { month: period.month, amount: Number(period.monthlyFee) } };
+  }
+
+  async updateMonthlyFee(propertyId: string, { month, amount, expectedAmount }: UpdatePropertyMonthlyFeeDto,
+    user: { id: string; name: string; email: string }) {
+    const conflict = () => new ConflictException('This monthly fee changed elsewhere. Reload the month and try again.');
+    try {
+      return await this.prisma.$transaction(async tx => {
+        const property = await tx.property.findFirst({ where: { id: propertyId, deletedAt: null }, select: { id: true } });
+        if (!property) throw new NotFoundException('Property not found.');
+
+        const where = { propertyId_month: { propertyId, month } };
+        const existing = await tx.chemicalConsumptionPeriod.findUnique({ where, select: { monthlyFee: true } });
+        const currentAmount = existing?.monthlyFee == null ? null : Number(existing.monthlyFee);
+        if (currentAmount !== expectedAmount) throw conflict();
+
+        if (currentAmount !== amount) {
+          const update = { monthlyFee: amount, feeSource: 'MANUAL' };
+          await tx.chemicalConsumptionPeriod.upsert({ where, update, create: { propertyId, month, ...update } });
+          await tx.propertyChange.create({ data: {
+            propertyId, userId: user.id, userName: user.name, userEmail: user.email, fields: [`monthlyFee (${month})`],
+          } });
+        }
+        return { fee: { month, amount } };
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) throw conflict();
+      throw error;
+    }
   }
 
   async serviceMovements(month?: string) {

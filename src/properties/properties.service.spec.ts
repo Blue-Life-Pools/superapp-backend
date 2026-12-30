@@ -4,6 +4,32 @@ import { Prisma } from '@prisma/client';
 const editor = { id: 'commercial-user', name: 'Commercial User', email: 'commercial@example.test' };
 
 describe('PropertiesService', () => {
+  it('updates only the selected monthly fee and audits the change without altering chemical consumption', async () => {
+    const tx = {
+      property: { findFirst: jest.fn().mockResolvedValue({ id: 'property' }) },
+      chemicalConsumptionPeriod: {
+        findUnique: jest.fn().mockResolvedValue({ monthlyFee: '1200.00' }),
+        upsert: jest.fn(),
+      },
+      propertyChange: { create: jest.fn() },
+    };
+    const service = new PropertiesService({ $transaction: (work: (client: typeof tx) => unknown) => work(tx) } as never, {} as never, {} as never);
+    const month = '2026-12';
+    const input = { month, amount: 1350.25, expectedAmount: 1200 };
+    await expect(service.updateMonthlyFee('property', input, editor)).resolves.toEqual({ fee: { month, amount: 1350.25 } });
+    expect(tx.chemicalConsumptionPeriod.upsert).toHaveBeenCalledWith({
+      where: { propertyId_month: { propertyId: 'property', month } },
+      update: { monthlyFee: 1350.25, feeSource: 'MANUAL' },
+      create: { propertyId: 'property', month, monthlyFee: 1350.25, feeSource: 'MANUAL' },
+    });
+    expect(tx.propertyChange.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      propertyId: 'property', userId: editor.id, fields: ['monthlyFee (2026-12)'],
+    }) });
+
+    await expect(service.updateMonthlyFee('property', { ...input, expectedAmount: 1100 }, editor)).rejects.toThrow('changed elsewhere');
+    expect(tx.chemicalConsumptionPeriod.upsert).toHaveBeenCalledTimes(1);
+  });
+
   it('reads the latest monthly fee from Chemicals and keeps an explicitly recorded zero', async () => {
     const findFirst = jest.fn().mockResolvedValueOnce({ month: '2026-12', monthlyFee: '0.00' }).mockResolvedValueOnce(null);
     const service = new PropertiesService({ chemicalConsumptionPeriod: { findFirst } } as never, {} as never, {} as never);
