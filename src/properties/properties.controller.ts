@@ -71,6 +71,13 @@ export class PropertiesController {
     return this.propertiesService.proposalContext(id);
   }
 
+  @Get(':id/monthly-fee')
+  @Roles('COMMERCIAL', 'CHEMICALS')
+  @Header('Cache-Control', 'private, no-store')
+  latestMonthlyFee(@Param('id', ParseUUIDPipe) id: string) {
+    return this.propertiesService.latestMonthlyFee(id);
+  }
+
   @Post(':id/proposal-chemical-estimate')
   @HttpCode(200)
   @Roles('COMMERCIAL')

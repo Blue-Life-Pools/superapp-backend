@@ -160,6 +160,15 @@ export class PropertiesService {
     });
   }
 
+  async latestMonthlyFee(propertyId: string) {
+    const period = await this.prisma.chemicalConsumptionPeriod.findFirst({
+      where: { propertyId, property: { deletedAt: null }, monthlyFee: { not: null } },
+      orderBy: { month: 'desc' },
+      select: { month: true, monthlyFee: true },
+    });
+    return { fee: period?.monthlyFee == null ? null : { month: period.month, amount: Number(period.monthlyFee) } };
+  }
+
   async serviceMovements(month?: string) {
     if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month.startsWith('0000')) {
       throw new BadRequestException('Select a valid month in YYYY-MM format.');

@@ -4,6 +4,18 @@ import { Prisma } from '@prisma/client';
 const editor = { id: 'commercial-user', name: 'Commercial User', email: 'commercial@example.test' };
 
 describe('PropertiesService', () => {
+  it('reads the latest monthly fee from Chemicals and keeps an explicitly recorded zero', async () => {
+    const findFirst = jest.fn().mockResolvedValueOnce({ month: '2026-12', monthlyFee: '0.00' }).mockResolvedValueOnce(null);
+    const service = new PropertiesService({ chemicalConsumptionPeriod: { findFirst } } as never, {} as never, {} as never);
+    await expect(service.latestMonthlyFee('property')).resolves.toEqual({ fee: { month: '2026-12', amount: 0 } });
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { propertyId: 'property', property: { deletedAt: null }, monthlyFee: { not: null } },
+      orderBy: { month: 'desc' },
+      select: { month: true, monthlyFee: true },
+    });
+    await expect(service.latestMonthlyFee('property')).resolves.toEqual({ fee: null });
+  });
+
   it('reports each start and last-service movement with the fee for the selected month', async () => {
     const day = (date: string) => new Date(`${date}T00:00:00Z`);
     const findMany = jest.fn().mockResolvedValue([
