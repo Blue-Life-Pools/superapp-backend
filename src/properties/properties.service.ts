@@ -229,6 +229,57 @@ export class PropertiesService {
     return { month, movements };
   }
 
+  async commercialRevenueGoal() {
+    const year = 2026;
+    const goal = 1_000_000;
+    const period = { gte: new Date(`${year}-01-01T00:00:00Z`), lt: new Date(`${year + 1}-01-01T00:00:00Z`) };
+    const commercialProperty = { deletedAt: null, propertyType: 'COMMERCIAL' };
+    const [properties, projects] = await Promise.all([
+      this.prisma.property.findMany({
+        where: { ...commercialProperty, lifecycleStatus: 'CLIENT', serviceStartDate: period },
+        select: { chemicalConsumptionPeriods: {
+          where: { month: { gte: `${year}-01`, lte: `${year}-12` }, monthlyFee: { not: null } },
+          orderBy: { month: 'desc' }, take: 1, select: { monthlyFee: true },
+        } },
+      }),
+      this.prisma.opportunity.findMany({
+        where: {
+          deletedAt: null, categories: { has: 'Resurface' }, property: commercialProperty,
+          OR: [
+            { status: { in: ['Converted', 'Repair Done'], mode: 'insensitive' },
+              OR: [{ invoiceDate: period }, { invoiceDate: null, actualRepairDate: period }] },
+            { status: { equals: 'Accepted', mode: 'insensitive' }, approvalDate: period, invoiceDate: null, actualRepairDate: null },
+          ],
+        },
+        select: { status: true, estimateAmount: true, invoiceAmount: true },
+      }),
+    ]);
+    const monthlyFees = properties.flatMap(property => {
+      const fee = property.chemicalConsumptionPeriods[0]?.monthlyFee;
+      return fee == null ? [] : [fee];
+    });
+    const sum = (values: Prisma.Decimal[]) => values.reduce((total, value) => total.plus(value), new Prisma.Decimal(0));
+    const annualized = sum(monthlyFees).times(12);
+    const converted: Prisma.Decimal[] = [];
+    const accepted: Prisma.Decimal[] = [];
+    let projectsWithoutAmount = 0;
+    for (const project of projects) {
+      const isAccepted = project.status?.toLowerCase() === 'accepted';
+      const value = isAccepted ? project.estimateAmount : project.invoiceAmount ?? project.estimateAmount;
+      if (value == null) projectsWithoutAmount++;
+      else (isAccepted ? accepted : converted).push(value);
+    }
+    const convertedTotal = sum(converted);
+    const acceptedTotal = sum(accepted);
+    const total = annualized.plus(convertedTotal).plus(acceptedTotal);
+    return {
+      year, goal, annualizedRecurringRevenue: annualized.toNumber(), convertedResurface: convertedTotal.toNumber(),
+      acceptedResurface: acceptedTotal.toNumber(), total: total.toNumber(), progressPercent: total.div(goal).times(100).toNumber(),
+      remaining: Prisma.Decimal.max(0, new Prisma.Decimal(goal).minus(total)).toNumber(),
+      accountsWithoutFee: properties.length - monthlyFees.length, projectsWithoutAmount,
+    };
+  }
+
   async proposalContext(id: string) {
     const property = await this.prisma.property.findFirst({ where: { id, deletedAt: null }, select: { id: true } });
     if (!property) throw new NotFoundException('Property not found');

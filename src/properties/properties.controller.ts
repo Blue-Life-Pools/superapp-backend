@@ -54,6 +54,13 @@ export class PropertiesController {
     return this.propertiesService.serviceMovements(month);
   }
 
+  @Get('commercial-revenue-goal')
+  @Roles('COMMERCIAL')
+  @Header('Cache-Control', 'private, no-store')
+  commercialRevenueGoal() {
+    return this.propertiesService.commercialRevenueGoal();
+  }
+
   @Get('deleted')
   @Roles('COMMERCIAL')
   findDeleted() {

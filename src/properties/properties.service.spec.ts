@@ -4,6 +4,29 @@ import { Prisma } from '@prisma/client';
 const editor = { id: 'commercial-user', name: 'Commercial User', email: 'commercial@example.test' };
 
 describe('PropertiesService', () => {
+  it('builds the 2026 goal from new commercial accounts and distinct Resurface stages', async () => {
+    const properties = jest.fn().mockResolvedValue([
+      { chemicalConsumptionPeriods: [{ monthlyFee: new Prisma.Decimal('1200.25') }] },
+      { chemicalConsumptionPeriods: [] },
+    ]);
+    const projects = jest.fn().mockResolvedValue([
+      { status: 'Converted', invoiceAmount: new Prisma.Decimal('950.50'), estimateAmount: new Prisma.Decimal('1000') },
+      { status: 'Repair Done', invoiceAmount: null, estimateAmount: new Prisma.Decimal('350.25') },
+      { status: 'Accepted', invoiceAmount: null, estimateAmount: new Prisma.Decimal('1800') },
+    ]);
+    const service = new PropertiesService({
+      property: { findMany: properties }, opportunity: { findMany: projects },
+    } as never, {} as never, {} as never);
+
+    await expect(service.commercialRevenueGoal()).resolves.toEqual({
+      year: 2026, goal: 1_000_000, annualizedRecurringRevenue: 14_403,
+      convertedResurface: 1_300.75, acceptedResurface: 1_800, total: 17_503.75,
+      progressPercent: 1.750375, remaining: 982_496.25, accountsWithoutFee: 1, projectsWithoutAmount: 0,
+    });
+    expect(properties.mock.lastCall?.[0].where).toMatchObject({ propertyType: 'COMMERCIAL', lifecycleStatus: 'CLIENT' });
+    expect(projects.mock.lastCall?.[0].where).toMatchObject({ categories: { has: 'Resurface' }, property: { propertyType: 'COMMERCIAL' } });
+  });
+
   it('updates only the selected monthly fee and audits the change without altering chemical consumption', async () => {
     const tx = {
       property: { findFirst: jest.fn().mockResolvedValue({ id: 'property' }) },
